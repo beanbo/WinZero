@@ -1,0 +1,71 @@
+; WinZero Inno Setup 6 Per-User Installer Template (zero UAC, supports silent in-app GitHub updates)
+#define MyAppName "@APP_NAME@"
+#define MyAppVersion "@APP_VERSION@"
+#define MyAppPublisher "@APP_PUBLISHER@"
+#define MyAppURL "@APP_URL@"
+#define MyAppExeName "@APP_EXE_NAME@"
+
+[Setup]
+AppId={{@APP_GUID@}}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+AppPublisherURL={#MyAppURL}
+AppSupportURL={#MyAppURL}/issues
+AppUpdatesURL={#MyAppURL}/releases
+DefaultDirName={localappdata}\Programs\{#MyAppName}
+DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+OutputDir=..\dist\installer
+OutputBaseFilename={#MyAppName}Setup
+UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayName={#MyAppName}
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+ShowLanguageDialog=auto
+ArchitecturesInstallIn64BitMode=x64compatible
+CloseApplications=force
+RestartApplications=no
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
+
+[CustomMessages]
+english.DesktopIcon=Create a desktop shortcut
+english.AdditionalIcons=Additional shortcuts:
+english.AutoStart=Launch {#MyAppName} automatically with Windows (minimized to tray)
+english.AutoStartGroup=Startup:
+english.UninstallApp=Uninstall {#MyAppName}
+english.LaunchApp=Launch {#MyAppName}
+
+russian.DesktopIcon=Создать значок на рабочем столе
+russian.AdditionalIcons=Дополнительные значки:
+russian.AutoStart=Запускать {#MyAppName} автоматически вместе с Windows (свёрнутым в трей)
+russian.AutoStartGroup=Автозагрузка:
+russian.UninstallApp=Удалить {#MyAppName}
+russian.LaunchApp=Запустить {#MyAppName}
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:DesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
+Name: "autostart"; Description: "{cm:AutoStart}"; GroupDescription: "{cm:AutoStartGroup}"; Flags: unchecked
+
+[Files]
+Source: "..\build\Release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; Add optional lazy DLLs or assets below:
+; Source: "..\build\Release\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
+Name: "{group}\{cm:UninstallApp}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
+
+[Run]
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--show"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--show"; Description: "{cm:LaunchApp}"; Flags: nowait skipifnotsilent

@@ -1,0 +1,13 @@
+build/
+out/
+dist/
+*.pdb
+*.ilk
+*.obj
+*.log
+.vs/
+.vscode/
+.cache/
+__pycache__/
+*.pyc
+bench/results/*.json

@@ -1,0 +1,32 @@
+#include <winver.h>
+#include "winzero_app_version.h"
+
+@WZ_RC_ICON_LINE@
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION WZ_APP_VER_MAJOR,WZ_APP_VER_MINOR,WZ_APP_VER_PATCH,0
+ PRODUCTVERSION WZ_APP_VER_MAJOR,WZ_APP_VER_MINOR,WZ_APP_VER_PATCH,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", WZ_APP_PUBLISHER "\0"
+            VALUE "FileDescription", WZ_APP_DESCRIPTION "\0"
+            VALUE "FileVersion", WZ_APP_VERSION_STR ".0\0"
+            VALUE "InternalName", WZ_APP_NAME "\0"
+            VALUE "OriginalFilename", WZ_APP_NAME ".exe\0"
+            VALUE "ProductName", WZ_APP_NAME "\0"
+            VALUE "ProductVersion", WZ_APP_VERSION_STR "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
