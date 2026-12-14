@@ -18,7 +18,39 @@ def digest(file):
     return hashlib.sha256(file.read_bytes()).hexdigest()
 
 
+def check_privacy():
+    packer_spec = importlib.util.spec_from_file_location("packer", checker.with_name("package.py"))
+    packer = importlib.util.module_from_spec(packer_spec)
+    packer_spec.loader.exec_module(packer)
+    with tempfile.TemporaryDirectory() as work:
+        lib = Path(work)/"sample.lib"
+        magic = b"!<arch>\n"
+        # One spurious marker created only by deleting an unrelated NUL.
+        lib.write_bytes(magic+b"gH\0p_"+b"test")
+        packer.check_private(lib, lib.name)
+        for marker in ("GhP_", "github_"+"pat_", "ghs_", "gho_", "ghu_", "ghr_",
+                       "C:"+"/Users/"+"account", "-----BEGIN "+"PRIVATE KEY-----"):
+            for encoding in ("ascii", "utf-16le", "utf-16be", "utf-32le", "utf-32be"):
+                lib.write_bytes(magic+b"X"+(marker+"TEST").encode(encoding))
+                try:
+                    packer.check_private(lib,lib.name)
+                except ValueError as exc:
+                    if marker in str(exc):
+                        raise AssertionError("diagnostic disclosed matched bytes") from exc
+                else:
+                    raise AssertionError("missing marker in "+encoding)
+        lib.write_bytes(magic+b"gh\0p_"+b"x"*36)
+        try:
+            packer.check_private(lib,lib.name)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("long split token-shaped text was accepted")
+        print("privacy controls passed")
+
+
 def check(folder, expected_sha):
+    check_privacy()
     original = json.loads((folder/"manifest.json").read_bytes())
     original_hash = digest(folder/"manifest.json")
     tag = "v"+original["version"]

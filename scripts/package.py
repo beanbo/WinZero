@@ -29,24 +29,26 @@ def git(*args):
 
 def check_private(path, label):
     # Report the category only. A matching string may itself be sensitive.
-    data = path.read_bytes().lower().replace(b"\0", b"").replace(b"/", b"\\")
+    raw = path.read_bytes().lower()
+    data = raw.replace(b"\0", b"").replace(b"/", b"\\")
     for marker, category in ((b":\\users\\", "profile path"),
                              (b":\\main\\projects\\", "local workspace"),
-                             (b"-----begin private key-----", "private key"),
-                             (b"ghp_", "token prefix"), (b"github_pat_", "token prefix")):
+                             (b"-----begin private key-----", "private key")):
         if marker in data:
-            if category == "token prefix":
-                # Log only the shape, never matched bytes or their neighbours.
-                raw = path.read_bytes()
-                i = data.index(marker)
-                tail = data[i+len(marker):i+len(marker)+140]
-                prefix = "classic" if len(marker)==4 else "fine-grained"
-                chars = len(re.match(rb"[a-z0-9_]*",tail)[0])
-                print("Potential token in", label, "kind", prefix,
-                      "contiguous", marker in raw.lower(),
-                      "wide", marker.decode().encode("utf-16le") in raw.lower(),
-                      "following characters", chars, flush=True)
             raise ValueError(f"{category} in {label}, offset {data.index(marker)}")
+    # Removing arbitrary zeros from a COFF archive can join unrelated symbol bytes.
+    # Check every byte alignment, including unaligned wide strings. Keep the
+    # conservative collapsed-byte test for text and long token-shaped sequences.
+    archive = path.suffix.lower() == ".lib" and raw.startswith(b"!<arch>\n")
+    for prefix in ("ghp_", "github_pat_", "gho_", "ghu_", "ghs_", "ghr_"):
+        ascii_prefix = prefix.encode()
+        if ascii_prefix not in data:
+            continue
+        if (not archive or
+                any(prefix.encode(encoding) in raw for encoding in
+                    ("ascii", "utf-16le", "utf-16be", "utf-32le", "utf-32be")) or
+                re.search(re.escape(ascii_prefix)+rb"[a-z0-9_]{20,}", data)):
+            raise ValueError(f"token prefix in {label}")
 
 
 def package(build, sdk, out, arch, sha):
