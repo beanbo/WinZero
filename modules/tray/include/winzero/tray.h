@@ -13,6 +13,7 @@ struct TrayMenuItem {
     bool checked = false;
     bool disabled = false;
     bool separator = false;
+    std::vector<TrayMenuItem> children{};
 
     static TrayMenuItem Sep() {
         TrayMenuItem m;
@@ -30,6 +31,8 @@ public:
     TrayIcon& operator=(const TrayIcon&) = delete;
 
     bool Add(HWND hwnd, UINT callbackMsg, HICON icon, const std::string& tooltipUtf8, UINT uid = 1);
+    bool SetIcon(HICON icon);
+    bool Restore();
     void SetTooltip(const std::string& tooltipUtf8);
     void ShowBalloon(const std::string& titleUtf8, const std::string& bodyUtf8);
     void Remove();
@@ -42,6 +45,9 @@ private:
     HWND hwnd_ = nullptr;
     UINT uid_ = 1;
     bool added_ = false;
+    UINT message_ = 0;
+    HICON icon_ = nullptr;
+    std::string tip_;
 };
 
 // Parse hotkey strings like "F8", "Ctrl+Shift+S", "Alt+F12" into Win32 modifiers + virtual key.

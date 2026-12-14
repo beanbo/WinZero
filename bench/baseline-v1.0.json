@@ -1,0 +1,799 @@
+{
+  "schema": 1,
+  "status": "local-candidate",
+  "published": false,
+  "release_approved": false,
+  "version": "1.0.0-rc.3",
+  "commit": "aefc9cacac9d6babb8f386efb86024ccd3fc3dae",
+  "compared_to": "1.0.0-dev.5",
+  "comparison_commit": "daf0a45d620e678edc801d5815ded3fdd98b4daa",
+  "measured": "2026-12-14",
+  "report": "docs/acceptance-1.0.0-rc.3.ru.md",
+  "evidence": "WinZero-evidence-1.0.0-rc.3.zip",
+  "archive": "WinZero-1.0.0-rc.3-x64.zip",
+  "sha256": "119047a3c80e91365c07d8e5f93b20be9c585ad079ddb0a9ba7673bc649c43ff",
+  "manifest_sha256": "18996d0cf1b0954a2a3bc7a46441882e0d40a972383d8e899d6b7e035125a44b",
+  "artifacts": {
+    "manifest.json": {
+      "bytes": 2557,
+      "sha256": "18996d0cf1b0954a2a3bc7a46441882e0d40a972383d8e899d6b7e035125a44b"
+    },
+    "SHA256SUMS": {
+      "bytes": 586,
+      "sha256": "989fd61187b8fb45847cc8a18fb65376a6d831288795fac611140a737b429785"
+    },
+    "WinZero-SDK-1.0.0-rc.3-x64.zip": {
+      "bytes": 19180939,
+      "sha256": "eb625307e16351fa0c390b67b03f5524b2d94e8a7913c5305e72e4874315312e"
+    },
+    "WinZeroHeadless-1.0.0-rc.3-x64.exe": {
+      "bytes": 158720,
+      "sha256": "53b87fd35da0b52ed3427fb75d48fb1336db4ef5d6a36a036c2f1dcce1ea5ec8"
+    },
+    "WinZeroMinimal-1.0.0-rc.3-x64.exe": {
+      "bytes": 284160,
+      "sha256": "95fa7bf3cc9be8085e1b28c5fb68c0aacee8989eabfb10cd92be6d23d2b1c674"
+    },
+    "WinZeroShowcase-1.0.0-rc.3-x64-Setup.exe": {
+      "bytes": 746496,
+      "sha256": "2c3b36e8c2d7beb5d7ed26b4aff917525015d2def227c698d3759d0fea6aa552"
+    },
+    "WinZeroShowcase-1.0.0-rc.3-x64.exe": {
+      "bytes": 515584,
+      "sha256": "5b04024be2594eb52ad37fb450e9e0d6775b21f5d8f0d83e063c086ede854265"
+    }
+  },
+  "trust": "manual-only",
+  "modules": [
+    "base",
+    "core",
+    "tray",
+    "images",
+    "settings",
+    "updater",
+    "net_lan"
+  ],
+  "build": {
+    "configuration": "Release",
+    "platform": "windows",
+    "runtime": "static"
+  },
+  "platform": {
+    "os": "10.0.26200.0",
+    "architecture": "Windows x64",
+    "cpu": "AMD Ryzen 9 7950X 16-Core Processor",
+    "display": {
+      "Name": "NVIDIA GeForce RTX 5070",
+      "CurrentHorizontalResolution": 3440,
+      "CurrentVerticalResolution": 1440,
+      "CurrentRefreshRate": 165
+    },
+    "toolchain": "19.44.35209.0",
+    "defender": true,
+    "dpi": 96,
+    "packaged": false,
+    "launch": "Explorer",
+    "display_count": 1
+  },
+  "compiler_flags": [
+    "/DWIN32 /D_WINDOWS /EHsc  /Ob2 /DNDEBUG -std:c++20 -MT /W4 /WX /utf-8 /permissive- /EHsc",
+    "/DWIN32 /D_WINDOWS /EHsc  /Ob2 /DNDEBUG -std:c++20 -MT /utf-8 /permissive- /Zc:__cplusplus /EHsc /GS /guard:cf /W4 /WX /O1 /Oi /GL /Gy /DNDEBUG",
+    "/DWIN32 /D_WINDOWS /EHsc  /Ob2 /DNDEBUG -std:c++20 -MT /utf-8 /permissive- /Zc:__cplusplus /EHsc /GS /guard:cf /W4 /WX /O1 /Oi /GL /Gy /DNDEBUG /Ot",
+    "/DWIN32 /D_WINDOWS /EHsc  /Ob2 /DNDEBUG -std:c++20 -MT /utf-8 /permissive- /Zc:__cplusplus /EHsc /GS /guard:cf /W4 /WX /O1 /Oi /GL /Gy /DNDEBUG /wd4244 /wd4267 /wd4146",
+    "/DWIN32 /D_WINDOWS /EHsc  /Ob2 /DNDEBUG -std:c++20 -MT /utf-8 /permissive- /Zc:__cplusplus /EHsc /GS /guard:cf /W4 /WX /O2 /Oi /GL /Gy /DNDEBUG"
+  ],
+  "bench_sha256": "6eb2d8dc783d4d66c5fb3fd6af0fe79a9487ffa695263cc0fd750c4b15d5798d",
+  "criteria": {
+    "minimal_bytes": 286720,
+    "showcase_bytes": 532480,
+    "warm_minimal_wall_p50_ms": 60,
+    "warm_minimal_in_process_p50_ms": 30,
+    "relative_signal_p50": 0.03,
+    "relative_signal_p95": 0.05
+  },
+  "warm_start": {
+    "Minimal": {
+      "file": "WinZeroMinimal-1.0.0-rc.3-x64.exe",
+      "imports": [
+        "dwmapi.dll",
+        "gdi32.dll",
+        "kernel32.dll",
+        "user32.dll"
+      ],
+      "delay_imports": [
+        "advapi32.dll",
+        "dwrite.dll",
+        "imm32.dll",
+        "ole32.dll",
+        "shell32.dll"
+      ],
+      "sampled_modules": [
+        "dwrite.dll",
+        "ole32.dll",
+        "shell32.dll",
+        "imm32.dll"
+      ],
+      "runs": [
+        {
+          "raw": "startup/r3fullMinimal60/absolute1.json",
+          "warm": 30,
+          "first": {
+            "wall_ms": 52.6483,
+            "t_content_ms": 27.1817,
+            "working_set_bytes": 16023552,
+            "job_peak_commit_bytes": 4796416
+          },
+          "summary": {
+            "wall_ms": {
+              "p50": 52.1632,
+              "p95": 57.9625,
+              "max": 95.0274,
+              "min": 46.6088
+            },
+            "t_content_ms": {
+              "p50": 26.302950000000003,
+              "p95": 27.886,
+              "max": 29.5846,
+              "min": 21.6688
+            },
+            "job_peak_commit_bytes": {
+              "p50": 4800512.0,
+              "p95": 4825088,
+              "max": 4833280,
+              "min": 4775936
+            },
+            "working_set_bytes": {
+              "p50": 16033792.0,
+              "p95": 16060416,
+              "max": 16064512,
+              "min": 15998976
+            }
+          }
+        },
+        {
+          "raw": "startup/r3fullMinimal60/absolute2.json",
+          "warm": 30,
+          "first": {
+            "wall_ms": 50.7734,
+            "t_content_ms": 24.6391,
+            "working_set_bytes": 16060416,
+            "job_peak_commit_bytes": 4833280
+          },
+          "summary": {
+            "wall_ms": {
+              "p50": 52.1661,
+              "p95": 93.8137,
+              "max": 94.6818,
+              "min": 50.4198
+            },
+            "t_content_ms": {
+              "p50": 25.92565,
+              "p95": 27.7122,
+              "max": 28.4912,
+              "min": 23.3571
+            },
+            "job_peak_commit_bytes": {
+              "p50": 4802560.0,
+              "p95": 4820992,
+              "max": 4857856,
+              "min": 4784128
+            },
+            "working_set_bytes": {
+              "p50": 16027648.0,
+              "p95": 16076800,
+              "max": 16097280,
+              "min": 16007168
+            }
+          }
+        },
+        {
+          "raw": "startup/r3fullMinimal180/absolute1.json",
+          "warm": 30,
+          "first": {
+            "wall_ms": 51.2436,
+            "t_content_ms": 23.6677,
+            "working_set_bytes": 16031744,
+            "job_peak_commit_bytes": 4812800
+          },
+          "summary": {
+            "wall_ms": {
+              "p50": 52.4155,
+              "p95": 59.517,
+              "max": 95.4444,
+              "min": 50.0172
+            },
+            "t_content_ms": {
+              "p50": 25.61905,
+              "p95": 30.3662,
+              "max": 31.9038,
+              "min": 22.6895
+            },
+            "job_peak_commit_bytes": {
+              "p50": 4796416.0,
+              "p95": 4820992,
+              "max": 4825088,
+              "min": 4775936
+            },
+            "working_set_bytes": {
+              "p50": 16027648.0,
+              "p95": 16056320,
+              "max": 16064512,
+              "min": 15982592
+            }
+          }
+        },
+        {
+          "raw": "startup/r3fullMinimal180/absolute2.json",
+          "warm": 30,
+          "first": {
+            "wall_ms": 48.285,
+            "t_content_ms": 23.3771,
+            "working_set_bytes": 16011264,
+            "job_peak_commit_bytes": 4800512
+          },
+          "summary": {
+            "wall_ms": {
+              "p50": 51.856350000000006,
+              "p95": 53.8292,
+              "max": 95.563,
+              "min": 47.8102
+            },
+            "t_content_ms": {
+              "p50": 26.24315,
+              "p95": 28.5417,
+              "max": 28.7007,
+              "min": 21.9542
+            },
+            "job_peak_commit_bytes": {
+              "p50": 4796416.0,
+              "p95": 4816896,
+              "max": 4820992,
+              "min": 4775936
+            },
+            "working_set_bytes": {
+              "p50": 16031744.0,
+              "p95": 16052224,
+              "max": 16064512,
+              "min": 15986688
+            }
+          }
+        }
+      ]
+    },
+    "Showcase": {
+      "file": "WinZeroShowcase-1.0.0-rc.3-x64.exe",
+      "imports": [
+        "dwmapi.dll",
+        "gdi32.dll",
+        "kernel32.dll",
+        "user32.dll"
+      ],
+      "delay_imports": [
+        "advapi32.dll",
+        "bcrypt.dll",
+        "dwrite.dll",
+        "imm32.dll",
+        "iphlpapi.dll",
+        "ole32.dll",
+        "oleaut32.dll",
+        "shell32.dll",
+        "winhttp.dll",
+        "ws2_32.dll"
+      ],
+      "sampled_modules": [
+        "dwrite.dll",
+        "ole32.dll",
+        "shell32.dll",
+        "imm32.dll"
+      ],
+      "runs": [
+        {
+          "raw": "startup/r3fullShowcase60/absolute1.json",
+          "warm": 30,
+          "first": {
+            "wall_ms": 51.7533,
+            "t_content_ms": 24.741,
+            "working_set_bytes": 17371136,
+            "job_peak_commit_bytes": 6205440
+          },
+          "summary": {
+            "wall_ms": {
+              "p50": 51.87535,
+              "p95": 58.2378,
+              "max": 95.0808,
+              "min": 50.425
+            },
+            "t_content_ms": {
+              "p50": 26.0508,
+              "p95": 27.6487,
+              "max": 28.3604,
+              "min": 24.5225
+            },
+            "job_peak_commit_bytes": {
+              "p50": 6139904.0,
+              "p95": 6168576,
+              "max": 6176768,
+              "min": 6115328
+            },
+            "working_set_bytes": {
+              "p50": 17346560.0,
+              "p95": 17375232,
+              "max": 17391616,
+              "min": 17317888
+            }
+          }
+        },
+        {
+          "raw": "startup/r3fullShowcase60/absolute2.json",
+          "warm": 30,
+          "first": {
+            "wall_ms": 50.66,
+            "t_content_ms": 24.4598,
+            "working_set_bytes": 17330176,
+            "job_peak_commit_bytes": 6144000
+          },
+          "summary": {
+            "wall_ms": {
+              "p50": 51.91745,
+              "p95": 69.4627,
+              "max": 93.9617,
+              "min": 49.6096
+            },
+            "t_content_ms": {
+              "p50": 25.6286,
+              "p95": 27.6181,
+              "max": 27.6241,
+              "min": 23.7959
+            },
+            "job_peak_commit_bytes": {
+              "p50": 6135808.0,
+              "p95": 6164480,
+              "max": 6217728,
+              "min": 6119424
+            },
+            "working_set_bytes": {
+              "p50": 17348608.0,
+              "p95": 17383424,
+              "max": 17403904,
+              "min": 17309696
+            }
+          }
+        }
+      ]
+    }
+  },
+  "paired": {
+    "r3fullMinimal180": {
+      "control": {
+        "pairs": 180,
+        "signals": [],
+        "changes": {
+          "wall_ms": {
+            "p50": 0.0037138,
+            "p95": 0.0019404
+          },
+          "t_content_ms": {
+            "p50": 0.0053098,
+            "p95": -0.0069678
+          }
+        }
+      },
+      "ab1": {
+        "pairs": 180,
+        "signals": [
+          "wall_ms"
+        ],
+        "changes": {
+          "wall_ms": {
+            "p50": -0.0001584,
+            "p95": 0.658471
+          },
+          "t_content_ms": {
+            "p50": -0.0041651,
+            "p95": -0.0061876
+          }
+        }
+      },
+      "ab2": {
+        "pairs": 180,
+        "signals": [],
+        "changes": {
+          "wall_ms": {
+            "p50": -0.0010886,
+            "p95": 0.0073923
+          },
+          "t_content_ms": {
+            "p50": -0.0104715,
+            "p95": 0.0098526
+          }
+        }
+      }
+    },
+    "r3actionMinimal180": {
+      "control": {
+        "pairs": 180,
+        "signals": [],
+        "changes": {
+          "wall_ms": {
+            "p50": 0.0025752,
+            "p95": 0.0043045
+          },
+          "t_content_ms": {
+            "p50": 0.0029761,
+            "p95": 0.0034619
+          }
+        }
+      },
+      "ab1": {
+        "pairs": 180,
+        "signals": [],
+        "changes": {
+          "wall_ms": {
+            "p50": 0.0016335,
+            "p95": -0.0067358
+          },
+          "t_content_ms": {
+            "p50": 0.0023152,
+            "p95": -0.0240089
+          }
+        }
+      },
+      "ab2": {
+        "pairs": 180,
+        "signals": [],
+        "changes": {
+          "wall_ms": {
+            "p50": 0.0003568,
+            "p95": -0.3773645
+          },
+          "t_content_ms": {
+            "p50": -0.0005422,
+            "p95": 0.0011907
+          }
+        }
+      }
+    },
+    "r3fullShowcase60": {
+      "control": {
+        "pairs": 60,
+        "signals": [],
+        "changes": {
+          "wall_ms": {
+            "p50": -0.003147,
+            "p95": -0.0039633
+          },
+          "t_content_ms": {
+            "p50": -0.0092638,
+            "p95": 0.0093733
+          }
+        }
+      },
+      "ab1": {
+        "pairs": 60,
+        "signals": [],
+        "changes": {
+          "wall_ms": {
+            "p50": 0.0069861,
+            "p95": -0.0247154
+          },
+          "t_content_ms": {
+            "p50": 0.0095462,
+            "p95": 0.0129352
+          }
+        }
+      },
+      "ab2": {
+        "pairs": 60,
+        "signals": [],
+        "changes": {
+          "wall_ms": {
+            "p50": 0.0026679,
+            "p95": 0.014582
+          },
+          "t_content_ms": {
+            "p50": -0.0105113,
+            "p95": -0.008527
+          }
+        }
+      }
+    },
+    "r3actionShowcase60": {
+      "control": {
+        "pairs": 60,
+        "signals": [],
+        "changes": {
+          "wall_ms": {
+            "p50": 0.0064001,
+            "p95": -0.0390861
+          },
+          "t_content_ms": {
+            "p50": 0.0176424,
+            "p95": -0.0363999
+          }
+        }
+      },
+      "ab1": {
+        "pairs": 60,
+        "signals": [],
+        "changes": {
+          "wall_ms": {
+            "p50": 0.0044163,
+            "p95": -0.0097258
+          },
+          "t_content_ms": {
+            "p50": -0.0127091,
+            "p95": -0.0060198
+          }
+        }
+      },
+      "ab2": {
+        "pairs": 60,
+        "signals": [],
+        "changes": {
+          "wall_ms": {
+            "p50": 0.0093838,
+            "p95": 0.0353149
+          },
+          "t_content_ms": {
+            "p50": 0.0142074,
+            "p95": 0.0389391
+          }
+        }
+      }
+    },
+    "r3posttrayShowcase180": {
+      "control": {
+        "pairs": 180,
+        "signals": [],
+        "changes": {
+          "wall_ms": {
+            "p50": -0.0065154,
+            "p95": 0.0160607
+          },
+          "t_content_ms": {
+            "p50": -0.0109492,
+            "p95": -0.0082649
+          }
+        }
+      },
+      "ab1": {
+        "pairs": 180,
+        "signals": [],
+        "changes": {
+          "wall_ms": {
+            "p50": 0.0071612,
+            "p95": -0.0434661
+          },
+          "t_content_ms": {
+            "p50": 0.0168988,
+            "p95": 0.0013551
+          }
+        }
+      },
+      "ab2": {
+        "pairs": 180,
+        "signals": [],
+        "changes": {
+          "wall_ms": {
+            "p50": 0.0039073,
+            "p95": 0.0277056
+          },
+          "t_content_ms": {
+            "p50": -0.001591,
+            "p95": 0.0192267
+          }
+        }
+      }
+    }
+  },
+  "full_series_inventory": "validated-launch.json",
+  "comparison_note": "One external wall p95 signal between dev.5 and RC3 in r3fullMinimal180/ab1. It did not repeat in ab2. See inventory for all unstable controls, earlier candidates, experiments and legacy data.",
+  "verification": {
+    "ctest-Night14-Release": 40,
+    "ctest-RC14Asan-RelWithDebInfo": 35,
+    "ctest-RC14Clang-Debug": 38,
+    "ctest-RC14Debug-Debug": 38,
+    "ctest-RC14Multi-Debug": 38,
+    "ctest-RC14Multi-Release": 40,
+    "ctest-RC14VS-Debug": 38,
+    "ctest-RC14VS-Release": 40,
+    "VM x64 Release": 40
+  },
+  "vm_jobs": 26,
+  "soak": {
+    "binary_sha256": "0e5490a49f3c6b560af9f87e4ae69248cba3575f50fb617dfce162bbe0a0dbce",
+    "started": "2026-12-14T05:25:21.678000+03:00",
+    "seconds": 3600.3910082000075,
+    "code": 0,
+    "ended": "2026-12-14T06:25:22.025943+03:00",
+    "samples": 122,
+    "last": {
+      "seconds": "3600.31",
+      "scenes": "1200",
+      "commands": "13644",
+      "last_progress": "13644",
+      "inputs": "1200",
+      "idle": "6000",
+      "cancelled": "1200",
+      "handles": "199",
+      "gdi": "17",
+      "resident": "8384000",
+      "working_set_mib": "28.50",
+      "completed_jobs": "1200",
+      "error": "0"
+    },
+    "handles": {
+      "first": 206.0,
+      "last": 199.0,
+      "peak": 206.0
+    },
+    "gdi": {
+      "first": 17.0,
+      "last": 17.0,
+      "peak": 17.0
+    },
+    "working_set_mib": {
+      "first": 25.5,
+      "last": 28.5,
+      "peak": 28.5
+    },
+    "resident": {
+      "first": 7680000.0,
+      "last": 8384000.0,
+      "peak": 8384000.0
+    },
+    "passed": true
+  },
+  "scroll": {
+    "1.00": {
+      "frames": 1000,
+      "partial_p95_ms": 1.102,
+      "full_p95_ms": 4.42,
+      "reduction_percent": 75.1
+    },
+    "1.25": {
+      "frames": 1000,
+      "partial_p95_ms": 1.086,
+      "full_p95_ms": 4.222,
+      "reduction_percent": 74.3
+    },
+    "1.50": {
+      "frames": 1000,
+      "partial_p95_ms": 1.79,
+      "full_p95_ms": 13.413,
+      "reduction_percent": 86.7
+    },
+    "2.00": {
+      "frames": 1000,
+      "partial_p95_ms": 1.997,
+      "full_p95_ms": 12.252,
+      "reduction_percent": 83.7
+    }
+  },
+  "visible_scroll": {
+    "before": {
+      "samples": 7,
+      "cpu": {
+        "p50": 4.41,
+        "p95": 11.06,
+        "peak": 11.06
+      },
+      "gpu": {
+        "p50": 2,
+        "p95": 2,
+        "peak": 2
+      }
+    },
+    "sha256": "7e64b0e2590c386271619985446b8f561e3cb70eb8f813d200af7f06dec0811c",
+    "started": "2026-12-14T06:41:47.862751+03:00",
+    "code": 0,
+    "ended": "2026-12-14T06:42:13.464265+03:00",
+    "load": {
+      "samples": 26,
+      "cpu": {
+        "p50": 8.745,
+        "p95": 14.18,
+        "peak": 14.29
+      },
+      "gpu": {
+        "p50": 13.0,
+        "p95": 14,
+        "peak": 14
+      }
+    },
+    "1.00": {
+      "work_p50": 0.91115,
+      "work_p95": 1.1811,
+      "work_over_4": 9,
+      "work_over_period": 1,
+      "frame_p50": 6.0408,
+      "frame_p95": 7.0795,
+      "gaps": 0,
+      "skipped_refreshes": 0,
+      "dwm_counter_total": 999,
+      "frame_gt1_5_period": 13
+    },
+    "1.25": {
+      "work_p50": 0.97065,
+      "work_p95": 1.2858,
+      "work_over_4": 9,
+      "work_over_period": 1,
+      "frame_p50": 6.0623,
+      "frame_p95": 7.3661,
+      "gaps": 0,
+      "skipped_refreshes": 0,
+      "dwm_counter_total": 999,
+      "frame_gt1_5_period": 14
+    },
+    "1.50": {
+      "work_p50": 1.6813,
+      "work_p95": 2.0732,
+      "work_over_4": 9,
+      "work_over_period": 9,
+      "frame_p50": 6.1296,
+      "frame_p95": 10.0715,
+      "gaps": 0,
+      "skipped_refreshes": 0,
+      "dwm_counter_total": 999,
+      "frame_gt1_5_period": 79
+    },
+    "2.00": {
+      "work_p50": 1.9061,
+      "work_p95": 2.444,
+      "work_over_4": 9,
+      "work_over_period": 9,
+      "frame_p50": 6.0993,
+      "frame_p95": 10.2754,
+      "gaps": 0,
+      "skipped_refreshes": 0,
+      "dwm_counter_total": 999,
+      "frame_gt1_5_period": 69
+    }
+  },
+  "preview": {
+    "binary_in_kit": false,
+    "rc3_source_template_in_sdk": true,
+    "binary_sha256": "c6a4796e1e672a5aabae69182865d8aec96dd64dd9892a746385859dbb111a8c",
+    "protocol": "Same binary at A and B. Five pairs per profile, 30 s warm-up and 120 s measured per process. PresentMon was separate.",
+    "profiles": {
+      "5000": {
+        "median_run_p50": 6.0588,
+        "median_run_p95": 6.246449999999999,
+        "median_run_p99": 6.34995,
+        "count": 197998,
+        "runs": 10,
+        "maximum_run_p99": 6.3888,
+        "max_frame_ms": 12.3064,
+        "frames_gt25": 0,
+        "pooled_p95": 6.2462,
+        "pooled_p99": 6.3516,
+        "PresentMon_samples": 13196,
+        "GPUBusy_p95": 0.3497,
+        "GPUWait_p95": 5.8385
+      },
+      "20000": {
+        "median_run_p50": 6.058450000000001,
+        "median_run_p95": 6.2428,
+        "median_run_p99": 6.34,
+        "count": 197988,
+        "runs": 10,
+        "maximum_run_p99": 6.3549,
+        "max_frame_ms": 12.4005,
+        "frames_gt25": 0,
+        "pooled_p95": 6.2436,
+        "pooled_p99": 6.3402,
+        "PresentMon_samples": 13195,
+        "GPUBusy_p95": 0.4397,
+        "GPUWait_p95": 5.7856
+      }
+    }
+  },
+  "release_pending": [
+    "mixed-DPI hardware test",
+    "protected GitHub environment and CI",
+    "final tagged artifact review, clean-machine download and channel verification",
+    "review of the exact final release evidence"
+  ],
+  "source_api_approved": true,
+  "scope": "Local RC3 observations. The raw evidence archive is retained privately."
+}

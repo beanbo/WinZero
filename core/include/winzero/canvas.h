@@ -9,6 +9,8 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <list>
+#include <functional>
 
 namespace wz {
 
@@ -17,6 +19,8 @@ struct RgbaImage {
     int w = 0;
     int h = 0;
     std::vector<uint8_t> bgra;
+    bool premultiplied = true;
+    bool opaque = false;  // True only for a verified all-255 alpha channel
     bool Empty() const { return w <= 0 || h <= 0 || bgra.size() < (size_t)w * h * 4; }
 };
 
@@ -42,10 +46,16 @@ public:
 
     bool Init();
     void SetFontLocale(const std::wstring& uiFontFamily, const std::wstring& localeName);
-    void Resize(int widthPx, int heightPx, float dpiScale);
+    bool Resize(int widthPx, int heightPx, float dpiScale);
     void Begin();
+    // Retained pixels move by delta physical rows. Return the exposed strip.
+    RECT ScrollPixels(int delta);
+    static void ClipHit(float& l, float& t, float& r, float& b);
+    const uint32_t* Scanline(int y) const { return y >= 0 && y < h_ ? row0_ + y*stride_ : nullptr; }
+    void Gradient(float l, float t, float r, float b, uint32_t top, uint32_t bottom);
     void End();
-    void Present(HDC targetDc, int widthPx, int heightPx);
+    size_t ContentPixels() const;
+    bool Present(HDC targetDc, int widthPx, int heightPx);
 
     float Scale() const { return scale_; }
     int WidthPx() const { return w_; }
@@ -75,6 +85,16 @@ public:
     void DrawTextUtf8(const std::string& text, float x, float y, float maxW, float maxH,
                       float sizeDip, uint32_t rgb, bool bold = false, Align align = Align::Left,
                       bool wrap = false, bool mono = false);
+    struct Style {
+        float size = 14;
+        DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
+        bool italic = false, underline = false, strike = false, wrap = false, mono = false;
+        Align align = Align::Left;
+        bool operator==(const Style&) const = default;
+    };
+    // Caller owns one reference, including on a cache hit.
+    IDWriteTextLayout* Layout(const std::wstring&, float w, float h, Style, bool cache = true);
+    uint64_t LayoutMisses() const { return misses_; }
     void DrawTextLayout(IDWriteTextLayout* layout, float x, float y, uint32_t rgb);
 
     float MeasureTextHeightUtf8(const std::string& text, float maxW, float sizeDip, bool bold = false, bool mono = false);
@@ -82,13 +102,25 @@ public:
 
     // Premultiplied BGRA image blit (alpha-composited directly into DIB)
     void DrawImage(const RgbaImage& img, float l, float t, float r, float b);
+    void DrawRoundedImage(const RgbaImage&, float l, float t, float r, float b, float radius);
+    void DrawIcon(wchar_t glyph, const std::wstring& fallback, float x, float y, float size, uint32_t rgb);
 
     // Pixel-snapped QR code renderer
     void DrawQr(const QrMatrix& qr, float l, float t, float sizeDip,
                 uint32_t bgRgb = 0xffffff, uint32_t fgRgb = 0x0b0e14);
 
 private:
-    struct ClipRect { int l, t, r, b; };
+    struct ClipRect { int l, t, r, b; bool operator==(const ClipRect&) const = default; };
+    struct CachedLayout {
+        std::wstring text;
+        float width, height;
+        Style style;
+        IDWriteTextLayout* layout;
+    };
+    uint64_t misses_ = 0;
+    std::list<CachedLayout> layouts_;
+    Canvas* previous_ = nullptr;
+    static thread_local Canvas* active_;
 
     IDWriteFactory* fac_ = nullptr;
     IDWriteGdiInterop* interop_ = nullptr;
@@ -111,6 +143,27 @@ private:
     IDWriteTextFormat* GetFormat(float sizeDip, bool bold, Align align, bool wrap, bool mono);
     void RoundRectPx(float l, float t, float r, float b, float rad, uint32_t rgb, float alpha, float strokeW);
     void ReleaseFormats();
+};
+
+struct FrameKey {
+    uint64_t data, theme, selection, overlay;
+    bool operator==(const FrameKey&) const = default;
+};
+
+class ScrollFrame {
+    FrameKey key_{};
+    int width_ = 0, height_ = 0;
+    float scale_ = 0;
+    double remainder_ = 0;
+    int moved_ = 0;
+    RECT overlay_{};
+    std::vector<RECT> damage_;
+public:
+    // The painter receives a physical-pixel strip. Use the same painter for the full-frame reference.
+    RECT Update(Canvas&, FrameKey, double deltaDip, bool force = false);
+    // Repaint the exposed strip and both positions of a fixed overlay. The returned list is borrowed.
+    const std::vector<RECT>& Damage(Canvas&, FrameKey, double deltaDip, RECT overlay, bool force = false);
+    int Moved() const { return moved_; }
 };
 
 }  // namespace wz

@@ -1,0 +1,5 @@
+tray
+images
+settings
+updater
+net_lan

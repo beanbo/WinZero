@@ -10,6 +10,9 @@ if not defined VSDIR (
   echo msvc.cmd: no Visual Studio 2022+ with the "Desktop development with C++" workload found 1>&2
   exit /b 1
 )
-call "%VSDIR%\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 -no_logo >nul
+if not defined WZ_ARCH set "WZ_ARCH=amd64"
+if /I not "%WZ_ARCH%"=="amd64" if /I not "%WZ_ARCH%"=="arm64" exit /b 2
+call "%VSDIR%\Common7\Tools\VsDevCmd.bat" -arch=%WZ_ARCH% -host_arch=amd64 -no_logo >nul
 if errorlevel 1 exit /b 1
+chcp.com 65001 >nul
 %*

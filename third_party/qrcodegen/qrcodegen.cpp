@@ -27,7 +27,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
-#include <sstream>
+#include <string>
 #include <utility>
 #include "qrcodegen.hpp"
 
@@ -269,14 +269,11 @@ QrCode QrCode::encodeSegments(const vector<QrSegment> &segs, Ecc ecl,
 		if (dataUsedBits != -1 && dataUsedBits <= dataCapacityBits)
 			break;  // This version number is found to be suitable
 		if (version >= maxVersion) {  // All versions in the range could not fit the given data
-			std::ostringstream sb;
+			// WinZero: keep the original diagnostics without linking iostreams.
 			if (dataUsedBits == -1)
-				sb << "Segment too long";
-			else {
-				sb << "Data length = " << dataUsedBits << " bits, ";
-				sb << "Max capacity = " << dataCapacityBits << " bits";
-			}
-			throw data_too_long(sb.str());
+				throw data_too_long("Segment too long");
+			throw data_too_long("Data length = " + std::to_string(dataUsedBits) +
+				" bits, Max capacity = " + std::to_string(dataCapacityBits) + " bits");
 		}
 	}
 	assert(dataUsedBits != -1);

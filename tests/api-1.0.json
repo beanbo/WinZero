@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "release": "1.0.0",
+  "reviewed_version": "1.0.0-rc.3",
+  "reviewed_manifest_sha256": "18996d0cf1b0954a2a3bc7a46441882e0d40a972383d8e899d6b7e035125a44b",
+  "modules": [
+    "base",
+    "core",
+    "tray",
+    "images",
+    "settings",
+    "updater",
+    "net_lan"
+  ],
+  "headers": {
+    "base.h": "92a2460781bbf049b5d1127b0272e89e7a334526a1f8a0af5a73d9bf14152540",
+    "canvas.h": "98cd4fa4efa563c8ca69ae6d28ab558c66189b93d937dffbe088b99382239c3a",
+    "controls.h": "8e0683b2ab72c396cf16c51ea2c17e5acdb49c394b1b55c26e22164a230d7505",
+    "dialogs.h": "9a7b74c1b660b0613c47fb2708440d1d72a7473acef7f3681390ce94f02e8d3c",
+    "images.h": "e1c94b94b2a471fd2058c1df7c6119e72b65dc53b7d7a31a4e0a41a6e18ef55a",
+    "lazy.h": "43365123ece2cac00d995f112a48f2a64cfe9f779f1228aa0f15e782e0b39fb6",
+    "net_lan.h": "4fa730d2cc1cd1af6e21de05467714f516fc00daef7db04e61fe0d4704c58793",
+    "platform.h": "3edd2c159ec95b75490735c5d7a2d8418645296131f0e35a385c46623da17529",
+    "runtime.h": "ca8067654a6c986cad3d6f45a99445ea4263a8a31c05e78813a5e09823d047e3",
+    "settings.h": "8acd38b310e8b43c46053f1b48e2e3fbb4f4a71f82cda6d492bf2e738a526309",
+    "tray.h": "f283dfe1f06b4e9729e18140126b70bcc486e404db33d22bc9f167ecdfcb6a29",
+    "ui.h": "fd942e9786bc579f9fe01a326cc204241a77a3c77167ef9c674e755a2e15060d",
+    "updater.h": "2aaec7fcfe44e23ce7534a7b8ae9f6a3469427e47bb440c9ef7e8d8d1c7e8a1d",
+    "version.h": "c1a3d9dd6968e8e141a457e64636b24c44e81f3b3d9b1d1fd83dd29ac61ceb3c",
+    "window.h": "df33ffc658691e9c4b1eb8a0d32e2152dededf41bda5fe69162cec98ae9660a7",
+    "winzero.h": "9edbadd10051a7c7ab0e14364795d16061280d7558f0700498a1cbe59f49aea4"
+  }
+}

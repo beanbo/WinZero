@@ -1,105 +1,70 @@
-<div align="center">
-  <h1>WinZero</h1>
-  <p>
-    <a href="README.md">English</a> &nbsp;|&nbsp;
-    <strong>Русский</strong>
-  </p>
-  <p>
-    <strong>Набор для создания мгновенных нативных C++20 приложений под Windows 11</strong><br/>
-    ~40 мс холодный старт · ~312 КБ один <code>.exe</code> · 0% GPU · Без WebView2 / Electron / VC++ Redist
-  </p>
-  <p>
-    <img src="https://img.shields.io/badge/C%2B%2B20-Win32%20%2B%20DirectWrite-1b263b?style=for-the-badge" alt="C++20 Win32" />
-    <img src="https://img.shields.io/badge/Старт-~40%20мс-10b981?style=for-the-badge" alt="40ms launch" />
-    <img src="https://img.shields.io/badge/Минимум%20EXE-312%20КБ-38bdf8?style=for-the-badge" alt="312 KB EXE" />
-    <img src="https://img.shields.io/badge/Лицензия-MIT-6366f1?style=for-the-badge" alt="MIT License" />
-  </p>
-</div>
+# WinZero
 
----
+[English](README.md) · [Проверки Windows](https://github.com/beanbo/WinZero/actions/workflows/test.yml) · [API](docs/api.md) · [Переход с 0.1](docs/migration.md)
 
-**WinZero** упаковывает инженерные подходы к мгновенному запуску приложений Windows, проверенные в **[FastMD](https://github.com/beanbo/FastMD)** и **[DotaHelper](https://github.com/beanbo/DotaHelper)**, в компактный переиспользуемый C++20 micro-kit: CMake-обвязку, тонкое ядро, подключаемые модули, честный бенчмарк и гайд для ИИ-агентов.
+WinZero — набор библиотек C++20 для Windows 11. Desktop выводит первый кадр через DirectWrite и GDI в буфер на CPU. Консольная программа может использовать те же функции времени, файлов и задач без оконной библиотеки. Пример с SDL3 и Direct3D 12 имеет статус Preview.
 
-Вместо 100 МБ Chromium и +200 мс на инициализацию D3D11/WinUI перед первым кадром WinZero даёт скорость чистого Win32 с современным видом Windows 11 из коробки.
+**1.0.0-rc.3 — кандидат для проверки перед выпуском.** Основная конфигурация — Windows 11 x64 и Visual Studio 2022 с компонентами разработки классических приложений на C++, CMake и Ninja. Для скриптов нужны PowerShell 7 и Python 3.10 или новее. Для сохранения снимков окон дополнительно нужен Pillow.
 
-## Измеренные показатели
+## Создание приложения
 
-Замеры на Windows 11 (Ryzen 9 7950X, Defender RTP включён) через `python bench\bench.py run ... --runs 10` (`CreateProcessW` → первый отрисованный кадр после `DwmFlush`):
-
-| Цель сборки | Размер на диске | Медиана от клика (`Wall`) | Внутри процесса (`wWinMain` → `DwmFlush`) | Пик ОЗУ | Обязательные DLL на старте |
-|---|---:|---:|---:|---:|---|
-| **`WinZeroMinimal.exe`** (только `core`) | **312.5 КБ** | **39.8 мс** | **14.8 мс** | **3.5 МБ** | `USER32`, `GDI32`, `dwmapi`, `KERNEL32` |
-| **`WinZeroShowcase.exe`** (все 5 модулей) | **514.0 КБ** | **41.7 мс** | **15.3 мс** | **4.5 МБ** | + `ADVAPI32` (остальное под `/DELAYLOAD`) |
-| **`WinZeroShowcase-Setup.exe`** (установщик) | **653.0 КБ** | — | — | — | Самораспаковывающийся per-user setup без прав админа |
-
-## За счёт чего WinZero открывается мгновенно
-
-`cmake/WinZeroApp.cmake` и `wz::AppWindow` автоматически соблюдают законы быстрого старта из исследования FastMD:
-
-1. **Первый кадр строго на CPU (`DirectWrite -> GDI 32-bpp DIB`)** — без Direct2D, Direct3D и создания GPU-устройства до кадра 0 (экономия ~150–250 мс).
-2. **Разделение Hot (`/O2`) / Cold (`/O1`) и ленивые DLL** — Windows Defender берёт ~1.2–1.9 мс на каждый МБ `.exe` в `CreateProcessW`. `winzero_add_app()` собирает холодный код с `/O1`, статическим CRT `/MT`, `/LTCG /OPT:REF /OPT:ICF`, а `winzero_add_lazy_dll()` выносит тяжёлые подсистемы из `.exe`.
-3. **Строгий двухфазный запуск** — `ImmDisableIME(0)` экономит 12–35 мс на активации TSF/IME; `DWMWA_TRANSITIONS_FORCEDISABLED` убирает анимацию появления (+40–80 мс); в `OnAfterFirstFrame()` уже после показа окна поднимаются STA COM, `ITfThreadMgr` (возвращает переключение раскладки `Ctrl+Shift` / `Alt+Shift` в полях ввода!), трей, сокеты и фоновые потоки.
-4. **Автоматический `/DELAYLOAD`** — `dwrite`, `ole32`, `shell32`, `imm32`, `uxtheme`, `bcrypt`, `windowscodecs`, `winhttp`, `ws2_32`, `iphlpapi`, `oleaut32` подгружаются только при реальном обращении.
-5. **Встроенный `--bench` контроллер скорости** — каждый бинарник на WinZero поддерживает `--bench --bench-out=<json>` с честным замером после `DwmFlush`.
-
-## Архитектура и подключаемые модули
-
-Неподключённые модули весят **0 байт** в итоговом `.exe`.
-
-| Модуль | Заголовок | Что даёт |
-|---|---|---|
-| `winzero::core` *(всегда)* | `winzero/winzero.h` | `wz::AppWindow` (двухфазный старт, PerMonitorV2 DPI, Mica, тёмная/светлая рамка, single-instance, `PostToUi`, `--bench`), `wz::Canvas` (DWrite ClearType + CJK, SDF-фигуры со сглаживанием, клип-стек, блит BGRA-картинок и QR), `wz::UiContext` (карточки, кнопки, табы, тумблеры, бейджи, тосты, тултипы), `wz::NativeEditHost`, `wz::Platform` (UTF-8, QPC, атомарный I/O, CNG SHA-256/SHA-1, буфер обмена) |
-| `winzero::tray` | `winzero/tray.h` | `wz::TrayIcon` (иконка в трее, контекстное меню, уведомления), `wz::ParseHotkey` и `wz::GlobalHotkey` |
-| `winzero::images` | `winzero/images.h` | Отложенный WIC декодер/кодер PNG/JPEG/WebP + быстрый CPU-ресайз `ResizeBgra` |
-| `winzero::settings` | `winzero/settings.h` | Атомарный UTF-8 INI-стор в `%LOCALAPPDATA%\<App>`, хелперы HKCU-реестра, автозагрузка Windows, телеметрия CPU/RAM/uptime `GetResourceStats` |
-| `winzero::updater` | `winzero/updater.h` | Проверка GitHub Releases через WinHTTP (без OpenSSL) + проверка SHA-256 через `bcrypt` + тихий запуск установщика |
-| `winzero::net_lan` | `winzero/net_lan.h` | Встроенный WinSock2 HTTP/1.1 + WebSocket (RFC 6455) сервер, поиск LAN IPv4 (отсекает VPN/Tailscale/WSL/Docker), проверка порта Windows Firewall через COM + открытие по UAC через `netsh`, генератор QR-кодов (`qrcodegen`) |
-| `modules/installer/` | `winzero_add_setup()` / `AppSetup.iss.in` | Per-user самораспаковывающийся C++ `Setup.exe` без прав админа и без MSIX + шаблон Inno Setup 6 |
-
-## Быстрый старт
-
-### 1. Сборка WinZero и примера Showcase
-
-Требуется Visual Studio 2022+ с компонентом **Разработка классических приложений на C++** (CMake и Ninja входят в комплект).
+Выполните из каталога WinZero в PowerShell. Каталог проекта должен быть новым или пустым.
 
 ```powershell
-pwsh -NoProfile -File build.ps1 -Config Release
-python bench\bench.py run build\Release\WinZeroMinimal.exe build\Release\WinZeroShowcase.exe --runs 10
+./scripts/new-app.ps1 -Name Reader -Dest ../Reader -Profile Desktop -Modules tray,settings
+../Reader/build.ps1 -Config Release -Setup
+python bench/bench.py run ../Reader/build/Release/Reader.exe --runs 10 --phase2
 ```
 
-### 2. Создать новое приложение одной командой
+Скрипт копирует поиск Visual Studio в созданный проект. Путь к локальному SDK хранится в исключённом из Git файле `.winzero-local`. Для переопределения есть параметр `-WinZeroDir`. Консольному проекту подходит `-Profile Headless`. Для `-Profile Realtime` дополнительно нужны пакет SDL3 для CMake, компилятор DXC из Windows SDK и Python. Остальные варианты описаны в [рецептах](docs/recipes.md).
+
+## Сборка и проверка
 
 ```powershell
-pwsh -NoProfile -File scripts\new-app.ps1 -Name MyTool -Dest C:\Main\Projects\MyTool -Modules tray,settings
-pwsh -NoProfile -File C:\Main\Projects\MyTool\build.ps1 -Config Release
+./build.ps1 -Config Release
+./tools/msvc.cmd python tests/verify.py build/Release --config Release
+./build.ps1 -Config Debug
+./tools/msvc.cmd python tests/verify.py build/Debug --config Debug
+./tools/msvc.cmd cmake --install build/Release --prefix build/sdk
 ```
 
-### 3. Подключение через CMake (`FetchContent` или локальная копия)
+Для GUI нужен интерактивный сеанс Windows. Проверки включают отказы стенда, остановку под нагрузкой, сравнение пикселей и содержимого Setup. Установку для текущего пользователя проверяют отдельно на изолированной VM. См. [порядок приёмки](docs/release.md).
+
+## Внешний проект
+
+Передайте путь к распакованному SDK в `CMAKE_PREFIX_PATH`. Минимальный пример состоит из двух файлов.
 
 ```cmake
-include(FetchContent)
-FetchContent_Declare(
-    winzero
-    GIT_REPOSITORY https://github.com/beanbo/WinZero.git
-    GIT_TAG main
-    GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(winzero)
-winzero_init_toolchain()
-
-winzero_add_app(MyTool
-    NAME "MyTool"
-    VERSION 0.1.0
-    HOT_SOURCES  src/main.cpp
-    COLD_SOURCES src/settings_panel.cpp
-    MODULES      tray settings updater
-)
+cmake_minimum_required(VERSION 3.25)
+project(Reader VERSION 0.1.0 LANGUAGES CXX RC)
+find_package(WinZero CONFIG REQUIRED COMPONENTS core settings)
+winzero_add_app(Reader VERSION "0.1.0" HOT_SOURCES main.cpp MODULES settings)
 ```
 
-## Работа с ИИ-агентами
+```cpp
+#include <winzero/winzero.h>
 
-См. [AGENT_GUIDE.md](AGENT_GUIDE.md) — краткий свод правил сборки, разделения Фазы 1 / Фазы 2, шпаргалка по модулям и обязательная проверка через `bench.py`.
+class Reader final : public wz::AppWindow {
+    void OnPaint(wz::Canvas& c, wz::UiContext& ui) override {
+        c.DrawTextUtf8("Ready", 24, 24, 240, 36, 20, ui.GetTheme().text);
+    }
+    void OnAfterFirstFrame() override { MarkReady(); }
+};
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+    Reader app;
+    return app.Run(instance, {});
+}
+```
 
-## Лицензия
+Пример поддерживает проверку кадра. Для замера второй фазы добавьте проверку результата пользовательского действия в `OnBenchAction`.
 
-MIT — см. [LICENSE](LICENSE). В `third_party/qrcodegen` включена MIT-библиотека `qrcodegen` (Project Nayuki), которая компилируется только при подключении модуля `winzero::net_lan`.
+## Что измерено
+
+| Файл Release x64 | Размер в байтах | Лимит в байтах |
+|---|---:|---:|
+| Minimal | 284 160 | 286 720 |
+| Showcase со всеми пятью модулями | 515 584 | 532 480 |
+
+Размеры относятся к неподписанному комплекту 1.0.0-rc.3. Для приёмки тёплого запуска Minimal на эталонном ПК требуются обе медианы — **до 60 мс от запуска процесса** и **до 30 мс от входа в `Run`**. Оба интервала заканчиваются после первого видимого кадра и `DwmFlush`. Цели оптимизации 45 / 16 мс и проверка относительного замедления сохранены. Замеры ПК и VM учитываются раздельно. На физическом ПК четыре серии RC3 по 30 тёплых стартов дали медианы **51,86–52,42 мс** от запуска и **25,62–26,30 мс** внутри процесса. Разброс p95, точная сборка и открытые проверки приведены в [отчёте RC3](docs/acceptance-1.0.0-rc.3.ru.md) и [сводке JSON](bench/baseline-v1.0.json). Для ARM64 подтверждена только компиляция. См. также [методику](bench/README.md).
+
+Showcase при старте слушает только локальный интерфейс. Доступ из LAN включается отдельно. Обновления устанавливаются вручную. Перед использованием см. [ограничения](docs/limits.md).

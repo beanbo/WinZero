@@ -1,0 +1,1 @@
+settings are never installed over the user profile

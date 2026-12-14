@@ -1,0 +1,47 @@
+name: Windows
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Debug, Release]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: ./build.ps1 -Config ${{ matrix.config }}
+      - run: python tests/verify.py build/${{ matrix.config }} --config ${{ matrix.config }}
+      - name: Install SDK and build external clients
+        shell: pwsh
+        run: |
+          $cfg='${{ matrix.config }}'
+          $prefix=Join-Path $env:RUNNER_TEMP 'WinZero SDK'
+          $outside=Join-Path $env:RUNNER_TEMP 'Consumer'
+          cmake --install "build/$cfg" --config $cfg --prefix $prefix
+          if ($LASTEXITCODE) {throw 'Install failed'}
+          ./scripts/check-consumer.ps1 -Sdk $prefix -Out $outside -Config $cfg
+          ctest --test-dir "$outside/bin" -C $cfg --output-on-failure --no-tests=error
+          if ($LASTEXITCODE) {throw 'External desktop failed'}
+          ctest --test-dir "$outside/Headless/build/$cfg" -C $cfg --output-on-failure --no-tests=error
+          if ($LASTEXITCODE) {throw 'External console failed'}
+          if ($cfg -eq 'Release') {
+            python scripts/package.py build/Release $prefix dist --sha $env:GITHUB_SHA
+            if ($LASTEXITCODE) {throw 'Package failed'}
+            $hash=(Get-FileHash dist/manifest.json).Hash.ToLowerInvariant()
+            python scripts/check-package.py dist --tag "v$(Get-Content VERSION)" --sha $env:GITHUB_SHA --manifest-hash $hash
+            if ($LASTEXITCODE) {throw 'Invalid package'}
+            python tests/package_negative.py dist $env:GITHUB_SHA
+            if ($LASTEXITCODE) {throw 'Negative package controls failed'}
+          }
+      - name: Preserve exact tested bytes
+        if: matrix.config == 'Release' && github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: WinZero-x64-${{ github.ref_type }}
+          path: dist/
+          if-no-files-found: error

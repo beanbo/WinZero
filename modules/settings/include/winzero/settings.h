@@ -16,7 +16,13 @@ public:
     static SettingsStore ForApp(const std::wstring& appName, const std::wstring& fileName = L"settings.ini");
 
     bool Load();
+    std::string Get(const std::string& section, const std::string& key, const std::string& fallback = {}) const;
+    void Set(const std::string& section, const std::string& key, const std::string& value);
     bool Save() const;
+    // Read-only preflight. An absent profile is acceptable. Existing data must survive
+    // parsing and a round trip through the current writer, including all unknown keys.
+    bool CanMigrate() const;
+    static bool CanMigrateForApp(const std::wstring& appName, const std::wstring& fileName = L"settings.ini");
 
     bool Has(const std::string& key) const;
     std::string GetString(const std::string& key, const std::string& fallback = "") const;
@@ -33,8 +39,12 @@ public:
     const std::filesystem::path& Path() const { return path_; }
 
 private:
+    bool Parse(std::string text);
+    bool Serialize(std::string& text) const;
     std::filesystem::path path_;
     std::map<std::string, std::string> kv_;
+    std::map<std::string, std::map<std::string, std::string>> sections_;
+    bool bom_ = false;
 };
 
 // Lightweight HKCU registry helpers (zero admin required)
@@ -45,6 +55,10 @@ bool RegSetDword(const std::wstring& subKey, const std::wstring& valueName, DWOR
 
 // Per-user Windows autostart (HKCU\Software\Microsoft\Windows\CurrentVersion\Run)
 bool GetAutostart(const std::wstring& appName);
+struct AutostartResult { bool success; bool enabled; LSTATUS error; };
+AutostartResult ChangeAutostart(const std::wstring& appName, bool enabled,
+                               const std::wstring& extraArgs = L"--minimized");
+// Compatibility wrapper returns the observed state.
 bool SetAutostart(const std::wstring& appName, bool enabled, const std::wstring& extraArgs = L"--minimized");
 
 // Current process telemetry (CPU %, Working Set RAM MB, uptime seconds)

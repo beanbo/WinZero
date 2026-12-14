@@ -6,28 +6,50 @@
 #include "winzero/updater.h"
 #include "winzero_app_version.h"
 
+#include <atomic>
 #include <cstdio>
+#include <shellapi.h>
 #include <thread>
 
 class ShowcaseApp final : public wz::AppWindow {
 protected:
+    bool OnInstallVerify() override {
+        return wz::SettingsStore::CanMigrateForApp(L"WinZeroShowcase");
+    }
+
     void OnAfterFirstFrame() override {
-        boot_ms_ = (wz::MonotonicSec() - BootStartSec()) * 1000.0;
+        boot_ms_ = FirstSubmitMs();
+
+        // Explorer registration can run alongside the edit, server and WIC.
+        // Keep a separate icon alive across DPI changes. The worker exclusively
+        // owns tray_ until the UI observes tray_finished_ or joins at shutdown.
+        tray_finished_.store(false,std::memory_order_relaxed);
+        pending_hide_=services_started_=tray_restart_=tray_ready_=false;
+        preview_img_={};
+        taskbar_ = RegisterWindowMessageW(L"TaskbarCreated");
+        tray_icon_ = IconSmall() ? CopyIcon(IconSmall()) : nullptr;
+        StartWorker([this,owner=Handle(),icon=tray_icon_](std::stop_token stop) {
+            if (stop.stop_requested()) return;
+            tray_.Add(owner,wz::WM_WZ_TRAY,icon,"WinZero Showcase");
+            tray_finished_.store(true,std::memory_order_release);
+            PostToUi([this]{ CompleteTray(); });
+        });
 
         // 1. Load persisted settings (off Frame 0 critical path!)
-        settings_ = wz::SettingsStore::ForApp(L"WinZeroShowcase");
-        settings_.Load();
+        if (!IsBenchMode()) settings_ = wz::SettingsStore::ForApp(L"WinZeroShowcase");
+        writable_ = !IsBenchMode() && (settings_.Load() ||
+            (GetFileAttributesW(settings_.Path().c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError()==ERROR_FILE_NOT_FOUND));
         minimize_to_tray_ = settings_.GetBool("minimize_to_tray", true);
         note_text_ = settings_.GetString("note", "Ctrl+Shift / Alt+Shift works here (TSF enabled after Frame 0)");
-        autostart_ = wz::GetAutostart(L"WinZeroShowcase");
+        autostart_ = !IsBenchMode() && wz::GetAutostart(L"WinZeroShowcase");
 
         // 2. Native Win32 Edit control (with post-Frame-0 ITfThreadMgr language switching!)
-        note_edit_ = Edits().CreateEdit(3001);
+        note_edit_ = Edits().CreateEdit(3001, false, !writable_ && !IsBenchMode());
+        if (!writable_ && !IsBenchMode()) ShowToast("Cannot load settings. The note is read-only.");
         Edits().SetUtf8(note_edit_, note_text_);
         Edits().SetVisible(note_edit_, false);
 
-        // 3. System tray + global hotkey
-        tray_.Add(Handle(), wz::WM_WZ_TRAY, IconSmall(), "WinZero Showcase");
+        // 3. The global hotkey belongs to the window thread.
         hotkey_ok_ = hotkey_.Register(Handle(), 1, "Ctrl+Shift+F9");
 
         // 4. Local HTTP/1.1 + WebSocket server on ephemeral port (zero port conflicts!)
@@ -56,18 +78,19 @@ protected:
             return "{\"event\":\"hello\",\"engine\":\"WinZero\"}";
         });
         server_.OnWsCountChanged([this](int cnt) {
-            PostToUi([this, cnt]() {
+            PostProgress(1,[this, cnt]() {
                 ws_clients_ = cnt;
                 Invalidate();
             });
         });
 
-        if (server_.Start("0.0.0.0", 0)) {
+        if (server_.Start()) {
             RefreshLanInfoAsync();
         }
 
         // 5. Generate synthetic test image & run WIC JPEG round-trip on worker thread
-        std::thread([this]() {
+        StartWorker([this](std::stop_token stop) {
+            if (stop.stop_requested()) return;
             wz::RgbaImage src;
             src.w = 64;
             src.h = 64;
@@ -87,17 +110,26 @@ protected:
                 auto thumb = wz::ResizeBgra(decoded, 48, 48);
                 PostToUi([this, img = std::move(thumb)]() mutable {
                     preview_img_ = std::move(img);
+                    CheckReady();
                     Invalidate();
                 });
             }
-        }).detach();
+        });
 
         stats_ = wz::GetResourceStats();
         SetTimer(Handle(), kStatsTimerId, 1500, nullptr);
+        services_started_=true;
+        CheckReady();
+    }
+
+    bool OnBenchAction() override {
+        bool old = GetTheme().is_dark;
+        return GetUi().HandleClick(GetCanvas().WidthDip()-65, 24) && old != GetTheme().is_dark;
     }
 
     void OnTimer(UINT_PTR id) override {
         if (id == kStatsTimerId) {
+            CompleteTray();
             stats_ = wz::GetResourceStats();
             Invalidate();
         }
@@ -110,10 +142,23 @@ protected:
         }
     }
 
+    bool OnCustomMessage(UINT msg, WPARAM, LPARAM, LRESULT& result) override {
+        if (taskbar_ && msg==taskbar_) {
+            if (!tray_ready_) tray_restart_=true;
+            else if (!tray_.Restore()) ShowAndRaise();
+            result = 0;
+            return true;
+        }
+        return false;
+    }
+
     void OnTrayEvent(LPARAM lp) override {
-        if (lp == WM_LBUTTONDBLCLK || lp == WM_LBUTTONUP) {
+        CompleteTray();
+        if (!tray_ready_) return;
+        lp = LOWORD(lp);
+        if (lp == WM_LBUTTONDBLCLK || lp == WM_LBUTTONUP || lp == NIN_KEYSELECT || lp == NIN_SELECT) {
             ShowAndRaise();
-        } else if (lp == WM_RBUTTONUP) {
+        } else if (lp == WM_RBUTTONUP || lp == WM_CONTEXTMENU) {
             tray_.ShowContextMenu({
                 {kCmdShow, "Show WinZero Showcase"},
                 {kCmdToggleTheme, "Toggle Dark / Light Theme"},
@@ -130,22 +175,28 @@ protected:
     }
 
     bool OnCloseRequested() override {
-        if (minimize_to_tray_ && tray_.IsAdded()) {
+        if (!IsAfterFirstFrame()) return true;
+        if (!IsQuitRequested() && minimize_to_tray_ && !tray_ready_) {
+            pending_hide_=true;
+            return false;
+        }
+        if (!IsQuitRequested() && minimize_to_tray_ && tray_.IsAdded()) {
             HideWindow();
             tray_.ShowBalloon("WinZero Showcase", "Still running in the system tray (Ctrl+Shift+F9 to open).");
             return false;
+        }
+        if (!IsBenchMode() && writable_ && note_edit_ && !Persist()) {
+            ShowAndRaise();
+            return MessageBoxW(Handle(), L"Saving failed. Discard unsaved changes and close?",
+                               L"WinZero Showcase", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
         }
         return true;
     }
 
     void OnDestroy() override {
-        if (note_edit_) {
-            settings_.SetString("note", Edits().GetUtf8(note_edit_));
-            settings_.SetBool("minimize_to_tray", minimize_to_tray_);
-            settings_.Save();
-        }
         hotkey_.Unregister();
         tray_.Remove();
+        if (tray_icon_) { DestroyIcon(tray_icon_); tray_icon_=nullptr; }
         server_.Stop();
     }
 
@@ -207,10 +258,16 @@ private:
     int tab_ = 0;
     double boot_ms_ = 0.0;
     bool minimize_to_tray_ = true;
+    bool writable_ = false;
+    UINT taskbar_ = 0;
+    bool lan_ = false;
     bool autostart_ = false;
     bool hotkey_ok_ = false;
     int ws_clients_ = 0;
     bool update_busy_ = false;
+    bool pending_hide_{},services_started_{},tray_restart_{},tray_ready_{};
+    std::atomic<bool> tray_finished_{};
+    HICON tray_icon_{};
     std::string note_text_;
 
     wz::SettingsStore settings_;
@@ -225,54 +282,79 @@ private:
     wz::ReleaseInfo release_;
     HWND note_edit_ = nullptr;
 
+    void CheckReady() {
+        if (services_started_ && server_.IsRunning() && note_edit_ &&
+            !preview_img_.Empty() && tray_ready_ && tray_.IsAdded()) MarkReady();
+    }
+
+    void CompleteTray() {
+        if (tray_ready_ || !tray_finished_.load(std::memory_order_acquire)) return;
+        tray_ready_=true;
+        if (tray_restart_) {
+            tray_.Remove();
+            tray_.Restore();
+        }
+        if (!tray_.IsAdded()) ShowAndRaise();
+        else if (pending_hide_) HideWindow();
+        CheckReady();
+    }
+
+    bool Persist() {
+        if (!writable_ || !note_edit_) return false;
+        settings_.SetString("note", Edits().GetUtf8(note_edit_));
+        settings_.SetBool("minimize_to_tray", minimize_to_tray_);
+        return settings_.Save();
+    }
+
     void RefreshLanInfoAsync() {
         int port = server_.BoundPort();
-        std::thread([this, port]() {
-            auto addrs = wz::DetectLanAddresses(port);
-            auto fw = wz::GetFirewallPortStatus("WinZeroShowcase", port);
+        StartWorker([this, port, lan = lan_](std::stop_token stop) {
+            if (stop.stop_requested()) return;
+            auto addrs = lan ? wz::DetectLanAddresses(port) : std::vector<wz::LanAddress>{};
+            auto fw = lan ? wz::GetFirewallPortStatus("WinZeroShowcase", port) : wz::FirewallPortStatus{};
+            if (!lan) fw.status_text = "Local computer only";
             std::string qrUrl = addrs.empty() ? ("http://127.0.0.1:" + std::to_string(port)) : addrs[0].url;
             auto qr = wz::GenerateQrMatrix(qrUrl);
-            PostToUi([this, a = std::move(addrs), f = std::move(fw), q = std::move(qr)]() mutable {
+            PostToUi([this, port, a = std::move(addrs), f = std::move(fw), q = std::move(qr)]() mutable {
+                if (port != server_.BoundPort()) return;
                 lan_addrs_ = std::move(a);
                 fw_status_ = std::move(f);
                 qr_ = std::move(q);
                 Invalidate();
             });
-        }).detach();
+        });
     }
 
     void PaintOverview(wz::Canvas& c, wz::UiContext& ui, float x, float y, float w) {
         const auto& t = ui.GetTheme();
         ui.Card(c, x, y, w, 136.0f);
-        c.DrawTextUtf8("FastMD-Proven Instant Architecture", x + 18.0f, y + 16.0f, w - 36.0f, 24.0f, 16.0f, t.text, true);
-        c.DrawTextUtf8("DirectWrite -> GDI 32-bpp DIB (zero GPU device, zero WebView2, zero Electron). "
-                       "All heavy modules compile at /O1 and delay-load strictly after Frame 0.",
+        c.DrawTextUtf8("Desktop startup", x + 18.0f, y + 16.0f, w - 36.0f, 24.0f, 16.0f, t.text, true);
+        c.DrawTextUtf8("DirectWrite draws the first frame into a CPU bitmap. "
+                       "The tray, local server and image decoder start after the first frame.",
                        x + 18.0f, y + 46.0f, w - 36.0f, 44.0f, 12.5f, t.text2, false, wz::Canvas::Align::Left, true);
 
         char metric[128];
-        snprintf(metric, sizeof(metric), "Boot-to-Phase2: %.1f ms   |   RAM: %.1f MB   |   Hotkey (Ctrl+Shift+F9): %s",
+        snprintf(metric, sizeof(metric), "Frame submitted in %.1f ms   |   RAM: %.1f MB   |   Hotkey (Ctrl+Shift+F9): %s",
                  boot_ms_, stats_.ram_mb, hotkey_ok_ ? "Active" : "Unavailable");
         c.DrawTextUtf8(metric, x + 18.0f, y + 98.0f, w - 36.0f, 22.0f, 12.0f, t.accent, true, wz::Canvas::Align::Left, false, true);
 
         float y2 = y + 152.0f;
         ui.Card(c, x, y2, w, 140.0f);
-        c.DrawTextUtf8("Native Win32 Edit + Post-Frame-0 TSF Language Switching", x + 18.0f, y2 + 16.0f, w - 36.0f, 22.0f, 14.5f, t.text, true);
-        c.DrawTextUtf8("ImmDisableIME(0) saves 12-35 ms on startup; ITfThreadMgr::Activate restores Ctrl+Shift / Alt+Shift right after Frame 0.",
+        c.DrawTextUtf8("Local note", x + 18.0f, y2 + 16.0f, w - 36.0f, 22.0f, 14.5f, t.text, true);
+        c.DrawTextUtf8("Switch keyboard layouts with your Windows shortcut. The note is saved when you exit.",
                        x + 18.0f, y2 + 42.0f, w - 36.0f, 22.0f, 12.0f, t.text2);
 
         c.FillRoundRect(x + 18.0f, y2 + 72.0f, x + w - 138.0f, y2 + 106.0f, 6.0f, t.surface2);
         c.StrokeRoundRect(x + 18.0f, y2 + 72.0f, x + w - 138.0f, y2 + 106.0f, 6.0f, 1.0f, t.border);
-        if (note_edit_) {
+        if (note_edit_ && !IsBenchMode()) {
             Edits().SetBoundsDip(note_edit_, x + 26.0f, y2 + 79.0f, w - 172.0f, 20.0f, true);
         }
 
         ui.Button(c, "save_note", "Save Note", x + w - 126.0f, y2 + 72.0f, 108.0f, 34.0f,
                   [this]() {
-                      if (note_edit_) {
-                          note_text_ = Edits().GetUtf8(note_edit_);
-                          settings_.SetString("note", note_text_);
-                          settings_.Save();
-                          ShowToast("Saved to %LOCALAPPDATA%\\WinZeroShowcase\\settings.ini");
+                      if (note_edit_ && !IsBenchMode()) {
+                          if (!Persist()) ShowToast("Settings could not be saved");
+                          else ShowToast("Saved to %LOCALAPPDATA%\\WinZeroShowcase\\settings.ini");
                       }
                   },
                   wz::ButtonStyle::Primary);
@@ -308,21 +390,20 @@ private:
                       ShowToast("Broadcasted WebSocket event to " + std::to_string(ws_clients_) + " clients");
                   });
 
-        if (!fw_status_.open && server_.BoundPort() > 0) {
-            ui.Button(c, "open_fw", "Open Firewall Port (UAC)", tx, y + 194.0f, 200.0f, 32.0f,
-                      [this]() {
-                          int p = server_.BoundPort();
-                          std::thread([this, p]() {
-                              auto st = wz::OpenFirewallPortUac("WinZeroShowcase", p);
-                              PostToUi([this, st = std::move(st)]() {
-                                  fw_status_ = st;
-                                  ShowToast(st.error.empty() ? st.status_text : st.error);
-                                  Invalidate();
-                              });
-                          }).detach();
-                      },
-                      wz::ButtonStyle::Success);
-        }
+        ui.Button(c, "scope", lan_ ? "Stop LAN sharing" : "Share on LAN", tx, y + 194.0f, 148.0f, 32.0f,
+                  [this] {
+                      server_.Stop();
+                      lan_ = !lan_;
+                      lan_addrs_.clear();
+                      qr_ = {};
+                      fw_status_ = {};
+                      if (!server_.Start(lan_ ? "0.0.0.0" : "127.0.0.1", 0)) {
+                          lan_ = false;
+                          ShowToast("Server unavailable");
+                      } else RefreshLanInfoAsync();
+                      Invalidate();
+                  });
+        if (lan_) c.DrawTextUtf8("All IPv4 interfaces",tx+158,y+200,185,24,12,t.text);
     }
 
     void PaintSystem(wz::Canvas& c, wz::UiContext& ui, float x, float y, float w) {
@@ -333,21 +414,25 @@ private:
         ui.Toggle(c, "tog_tray", "Minimize to system tray on close", x + 18.0f, y + 48.0f, w - 36.0f, minimize_to_tray_,
                   [this]() {
                       minimize_to_tray_ = !minimize_to_tray_;
-                      settings_.SetBool("minimize_to_tray", minimize_to_tray_);
-                      settings_.Save();
+                      if (!Persist()) {
+                          minimize_to_tray_=!minimize_to_tray_;
+                          ShowToast("Settings could not be saved");
+                      }
                   });
 
         ui.Toggle(c, "tog_auto", "Launch automatically with Windows (HKCU Run)", x + 18.0f, y + 84.0f, w - 36.0f, autostart_,
                   [this]() {
-                      autostart_ = wz::SetAutostart(L"WinZeroShowcase", !autostart_);
+                      auto result = wz::ChangeAutostart(L"WinZeroShowcase", !autostart_);
+                      autostart_ = result.enabled;
+                      if (!result.success) { ShowToast("Autostart error " + std::to_string(result.error)); return; }
                       ShowToast(autostart_ ? "Autostart enabled" : "Autostart disabled");
                   });
 
         float y2 = y + 146.0f;
         ui.Card(c, x, y2, w, 150.0f);
-        c.DrawTextUtf8("GitHub Releases Updater (WinHTTP + bcrypt SHA-256)", x + 18.0f, y2 + 16.0f, w - 36.0f, 22.0f, 15.0f, t.text, true);
+        c.DrawTextUtf8("GitHub Releases", x + 18.0f, y2 + 16.0f, w - 36.0f, 22.0f, 15.0f, t.text, true);
 
-        std::string status = "Click below to query github.com/beanbo/WinZero releases/latest";
+        std::string status = "Check for a stable version. Review and install updates manually.";
         if (update_busy_) status = "Checking GitHub Releases...";
         else if (release_.checked) {
             if (!release_.error.empty()) status = release_.error;
@@ -361,17 +446,21 @@ private:
                       if (update_busy_) return;
                       update_busy_ = true;
                       Invalidate();
-                      std::thread([this]() {
-                          auto info = wz::CheckGitHubRelease("beanbo/WinZero", WZ_APP_VERSION_STR);
+                      StartWorker([this](std::stop_token stop) {
+            if (stop.stop_requested()) return;
+                          auto info = wz::CheckReleases({"beanbo/WinZero","WinZeroShowcase",WZ_APP_VERSION_STR}, {stop,{}});
                           PostToUi([this, info = std::move(info)]() {
                               release_ = info;
                               update_busy_ = false;
                               ShowToast(info.error.empty() ? ("Latest: v" + info.latest_version) : info.error);
                               Invalidate();
                           });
-                      }).detach();
+                      });
                   },
                   wz::ButtonStyle::Primary);
+        if (release_.available && release_.error.empty())
+            ui.Button(c, "manual", "Review release", x+204, y2+96, 148,34,
+                      [this] { wz::OpenUrl(release_.release_url); });
     }
 };
 
@@ -379,6 +468,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     wz::WindowOptions opts;
     opts.title = "WinZero Showcase v" WZ_APP_VERSION_STR;
     opts.class_name = "WinZero.Showcase";
+    opts.min_width_dip = 820;
+    opts.min_height_dip = 460;
     opts.width_dip = 940;
     opts.height_dip = 600;
     opts.single_instance_mutex = "Local\\WinZero_Showcase_SingleInstance";

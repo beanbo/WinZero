@@ -1,0 +1,50 @@
+{
+  "unit": [
+    "bench.contract",
+    "data.roundtrip",
+    "update.policy",
+    "lan.policy",
+    "canvas.pixels",
+    "update.transport",
+    "data.failures",
+    "canvas.scroll",
+    "images.exif",
+    "simulation.allocations"
+  ],
+  "integration": [
+    "bench.exit",
+    "headless.host",
+    "desktop.controls",
+    "window.instance",
+    "settings.profile",
+    "data.responsive",
+    "desktop.virtual-list"
+  ],
+  "gui": [
+    "desktop.frame",
+    "desktop.action",
+    "desktop.phase",
+    "desktop.hidden",
+    "showcase.action",
+    "desktop.accessible",
+    "desktop.canvas-accessible",
+    "desktop.keyboard",
+    "desktop.dialogs",
+    "desktop.profile"
+  ],
+  "stress": [
+    "bench.repeat",
+    "window.lifecycle",
+    "lan.lifecycle",
+    "lan.shutdown",
+    "showcase.startup",
+    "simulation.replay",
+    "images.cache",
+    "window.workers"
+  ],
+  "package": [
+    "pe.audit",
+    "pe.headless",
+    "setup.payload"
+  ]
+}

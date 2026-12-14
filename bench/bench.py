@@ -1,22 +1,18 @@
-"""WinZero honest startup & footprint benchmark harness (Windows only, stdlib + ctypes).
-
-Launches any WinZero executable inside a Windows Job Object with `--bench --bench-out=<tmp>`,
-capturing:
-  - t_content_ms : in-process time from wWinMain entry until DwmFlush() after Frame 0
-  - wall_ms      : external wall-clock time from CreateProcessW() until DwmFlush()
-  - peak_ram_mb  : Job Object peak process commit memory
-  - exe_kb       : executable binary size on disk (Defender CreateProcess tax ~1.2-1.9 ms/MB)
-
-Run from a normal Explorer/cmd/PowerShell context — never judge absolute numbers from inside
-an MSIX-virtualized host (AppData/HKCU virtualization adds 1.3-2.4x I/O latency).
-"""
 from __future__ import annotations
 
 import argparse
 import ctypes
 import ctypes.wintypes as wt
 import json
-import os
+import hashlib
+import math
+import platform
+import struct
+import uuid
+if __package__:
+    from .pe import audit
+else:
+    from pe import audit
 import pathlib
 import statistics
 import sys
@@ -97,132 +93,253 @@ def precise_utc_ms() -> float:
     return (ft.value - EPOCH_DIFF_100NS) / 10000.0
 
 
-def run_once(exe: pathlib.Path, extra_args: str, timeout_ms: int) -> dict:
-    with tempfile.TemporaryDirectory(prefix="wz_bench_") as td:
-        out_file = pathlib.Path(td) / "result.json"
-        cmd = f'"{exe}" --bench --bench-out="{out_file}"'
-        if extra_args:
-            cmd += f" {extra_args}"
+k32.ResumeThread.restype = wt.DWORD
+k32.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
+k32.TerminateProcess.argtypes = [wt.HANDLE, wt.UINT]
 
-        job = k32.CreateJobObjectW(None, None)
+
+def require(result, operation):
+    if not result:
+        raise OSError(ctypes.get_last_error(), operation)
+    return result
+
+
+def qpc(fn=k32.QueryPerformanceCounter):
+    value = ctypes.c_int64()
+    require(fn(ctypes.byref(value)), fn.__name__)
+    return value.value
+
+
+def number(data, key):
+    value = data[key]
+    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+        raise ValueError(f"invalid {key}")
+    return value
+
+
+def validate(data, token, launch, end, freq, phase, legacy, hidden=False):
+    if not isinstance(data, dict):
+        raise ValueError("report must be a JSON object")
+    content = number(data, "t_content_ms")
+    number(data, "dpi_scale")
+    utc = number(data, "present_utc_ms")
+    if legacy:
+        wall = utc - launch
+        if not content <= wall <= end - launch + 1:
+            raise ValueError("invalid legacy timing")
+        return {"t_content_ms": content, "wall_ms": wall, "scope": "legacy-frame-only"}
+    if data["schema"] != 2 or data["run_id"] != token or data["status"] != "ok":
+        raise ValueError("invalid report identity or status")
+    start, frame = (number(data, k) for k in ("start_qpc", "present_qpc"))
+    if type(start) is not int or type(frame) is not int or not launch <= start < frame <= end or data["frequency"] != freq:
+        raise ValueError("invalid QPC interval")
+    if abs(content - (frame-start)*1000/freq) > .01:
+        raise ValueError("inconsistent time")
+    number(data, "content_pixels")
+    number(data, "working_set_bytes")
+    if phase:
+        ready, action = (number(data, k) for k in ("ready_qpc", "action_qpc"))
+        ordered = start <= ready <= frame <= action <= end if hidden else frame <= ready <= action <= end
+        if not ordered or data["action"] != "accepted":
+            raise ValueError("failed phase 2 action")
+        data["ready_ms"] = (ready-launch)*1000/freq
+        data["action_ms"] = (action-launch)*1000/freq
+        if hidden:
+            data["first_open_ms"] = (frame-ready)*1000/freq
+    return dict(data, launch_qpc=launch, wall_ms=(frame-launch)*1000/freq)
+
+
+def run_once(exe, extra_args="", timeout_ms=10000, phase=False, legacy=False, hidden=False):
+    if not 0 < timeout_ms < 0xffffffff:
+        raise ValueError("invalid timeout")
+    with tempfile.TemporaryDirectory(prefix="wz_bench_") as td:
+        report = pathlib.Path(td) / "result.json"
+        token = uuid.uuid4().hex
+        cmd = f'"{exe}" --bench --bench-out="{report}" --bench-id={token} '
+        if hidden:
+            phase = True
+            cmd += "--bench-hidden "
+        cmd += ("--bench-phase2 " if phase else "") + extra_args
+        buf = ctypes.create_unicode_buffer(cmd)
+        pi, si = PROCESS_INFORMATION(), STARTUPINFOW()
+        si.cb = ctypes.sizeof(si)
         ext = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
         ext.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        k32.SetInformationJobObject(job, 9, ctypes.byref(ext), ctypes.sizeof(ext))
-
-        si = STARTUPINFOW()
-        si.cb = ctypes.sizeof(si)
-        pi = PROCESS_INFORMATION()
-        cmd_buf = ctypes.create_unicode_buffer(cmd)
-
-        t_launch_ms = precise_utc_ms()
-        ok = k32.CreateProcessW(
-            str(exe), cmd_buf, None, None, False, CREATE_SUSPENDED,
-            None, str(exe.parent), ctypes.byref(si), ctypes.byref(pi),
-        )
-        if not ok:
-            k32.CloseHandle(job)
-            raise RuntimeError(f"CreateProcessW failed (err={ctypes.get_last_error()})")
-
-        k32.AssignProcessToJobObject(job, pi.hProcess)
-        k32.ResumeThread(pi.hThread)
-        wait_res = k32.WaitForSingleObject(pi.hProcess, timeout_ms)
-
-        qext = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-        ret_len = wt.DWORD(0)
-        k32.QueryInformationJobObject(job, 9, ctypes.byref(qext), ctypes.sizeof(qext), ctypes.byref(ret_len))
-        peak_mb = qext.PeakJobMemoryUsed / (1024.0 * 1024.0)
-
-        k32.CloseHandle(pi.hThread)
-        k32.CloseHandle(pi.hProcess)
-        k32.CloseHandle(job)
-
-        if wait_res != 0 or not out_file.exists():
-            raise RuntimeError(f"App did not report bench JSON within {timeout_ms} ms")
-
-        data = json.loads(out_file.read_text(encoding="utf-8"))
-        wall_ms = data["present_utc_ms"] - t_launch_ms
-        return {
-            "t_content_ms": round(float(data["t_content_ms"]), 2),
-            "wall_ms": round(float(wall_ms), 2),
-            "peak_ram_mb": round(peak_mb, 2),
-        }
-
-
-def percentile(vals: list[float], p: float) -> float:
-    s = sorted(vals)
-    idx = min(len(s) - 1, max(0, int(round((len(s) - 1) * p))))
-    return s[idx]
+        job = require(k32.CreateJobObjectW(None, None), "CreateJobObject")
+        done = False
+        try:
+            require(k32.SetInformationJobObject(job, 9, ctypes.byref(ext), ctypes.sizeof(ext)), "SetInformationJobObject")
+            freq = qpc(k32.QueryPerformanceFrequency)
+            launch = precise_utc_ms() if legacy else qpc()
+            require(k32.CreateProcessW(str(exe), buf, None, None, False, CREATE_SUSPENDED | 0x08000000,
+                    None, str(exe.parent), ctypes.byref(si), ctypes.byref(pi)), "CreateProcess")
+            require(k32.AssignProcessToJobObject(job, pi.hProcess), "AssignProcessToJobObject")
+            previous = k32.ResumeThread(pi.hThread)
+            if previous == 0xffffffff:
+                raise OSError(ctypes.get_last_error(), "ResumeThread failed before the first frame")
+            if previous == 0:
+                raise OSError("ResumeThread returned suspend count 0 for a suspended child")
+            # A count above one means an additional suspension is still held.
+            # Release only our own. Keep the entire wait in the external time.
+            wait = k32.WaitForSingleObject(pi.hProcess, timeout_ms)
+            if wait == 258:
+                raise TimeoutError(f"child timeout after ResumeThread (previous count {previous})")
+            require(wait == 0, "WaitForSingleObject")
+            done = True
+            end = precise_utc_ms() if legacy else qpc()
+            rc, size = wt.DWORD(), wt.DWORD()
+            require(k32.GetExitCodeProcess(pi.hProcess, ctypes.byref(rc)), "GetExitCodeProcess")
+            if rc.value:
+                raise RuntimeError(f"child exit {rc.value}")
+            require(k32.QueryInformationJobObject(job, 9, ctypes.byref(ext), ctypes.sizeof(ext),
+                    ctypes.byref(size)), "QueryInformationJobObject")
+            if size.value != ctypes.sizeof(ext) or not ext.PeakJobMemoryUsed:
+                raise RuntimeError("incomplete job statistics")
+            if not report.is_file() or report.stat().st_size > 65536:
+                raise ValueError("missing or oversized report")
+            data = validate(json.loads(report.read_bytes()), token, launch, end, freq, phase, legacy, hidden)
+            return dict(data, resume_previous_count=previous, job_peak_commit_bytes=ext.PeakJobMemoryUsed)
+        finally:
+            # A suspended process may not have been assigned to the job yet.
+            if pi.hProcess and not done:
+                k32.TerminateProcess(pi.hProcess, 1)
+                k32.WaitForSingleObject(pi.hProcess, 3000)
+            for handle in (pi.hThread, pi.hProcess, job):
+                if handle:
+                    k32.CloseHandle(handle)
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="WinZero honest startup benchmark harness")
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    rp = sub.add_parser("run", help="Benchmark one or more WinZero executables")
-    rp.add_argument("exes", nargs="+", help="Path(s) to .exe built with WinZero")
-    rp.add_argument("--runs", type=int, default=10, help="Measured warm runs after 1 warmup/Defender run")
-    rp.add_argument("--args", default="", help="Extra CLI arguments passed to the exe")
-    rp.add_argument("--timeout-ms", type=int, default=10000)
-    rp.add_argument("--budget-ms", type=float, default=0.0, help="Fail if warm median wall_ms exceeds this budget")
-    rp.add_argument("--budget-kb", type=float, default=0.0, help="Fail if exe size (KB) exceeds this budget")
-    rp.add_argument("--out", default="", help="Optional JSON output file")
-    ns = ap.parse_args()
+def summary(values):
+    ordered = sorted(values)
+    result = {"p50": statistics.median(values), "p95": ordered[math.ceil(.95*len(values))-1],
+              "max": ordered[-1], "min": ordered[0]}
+    if len(values) >= 100:
+        result["p99"] = ordered[math.ceil(.99*len(values))-1]
+    return result
 
-    results = []
-    failed = False
 
-    print(f"{'Executable':<26} {'Size KB':>8} {'First ms':>9} {'Wall med':>9} {'Wall p90':>9} {'InProc':>8} {'Peak MB':>8}")
-    print("-" * 84)
+def compare(first, second, control=False):
+    for key in ("scenario", "environment"):
+        if first[key] != second[key]:
+            raise ValueError(f"incompatible {key}")
+    a, b = first["warm_runs"], second["warm_runs"]
+    if len(a) < 30 or len(a) != len(b) or any(row["pair"]!=i for rows in (a,b) for i,row in enumerate(rows)):
+        raise ValueError("need at least 30 matched pairs")
+    diff = {}
+    for key in ("wall_ms", "t_content_ms"):
+        x, y = ([number(r, key) for r in rows] for rows in (a, b))
+        sx, sy = summary(x), summary(y)
+        delta = {p: sy[p]/sx[p]-1 for p in ("p50", "p95")}
+        signal = any((abs(delta[p]) if control else delta[p]) > budget
+                     for p, budget in (("p50", .03), ("p95", .05)))
+        diff[key] = dict(relative=delta, signal=signal, paired_ms=summary([j-i for i, j in zip(x, y)]))
+    return diff
 
-    for raw in ns.exes:
-        exe = pathlib.Path(raw).resolve()
-        if not exe.exists():
-            print(f"ERROR: not found: {exe}", file=sys.stderr)
-            return 2
 
-        exe_bytes = exe.stat().st_size
-        exe_kb = exe_bytes / 1024.0
-
-        # Run 0: separated because Defender may scan a freshly compiled binary
-        first = run_once(exe, ns.args, ns.timeout_ms)
-        warm = [run_once(exe, ns.args, ns.timeout_ms) for _ in range(max(1, ns.runs))]
-
-        wall_med = statistics.median(r["wall_ms"] for r in warm)
-        wall_p90 = percentile([r["wall_ms"] for r in warm], 0.90)
-        inproc_med = statistics.median(r["t_content_ms"] for r in warm)
-        ram_med = statistics.median(r["peak_ram_mb"] for r in warm)
-
-        print(f"{exe.name:<26} {exe_kb:8.1f} {first['wall_ms']:9.1f} {wall_med:9.1f} {wall_p90:9.1f} {inproc_med:8.1f} {ram_med:8.1f}")
-
-        entry = {
-            "exe": str(exe),
-            "name": exe.name,
-            "exe_bytes": exe_bytes,
-            "exe_kb": round(exe_kb, 1),
-            "first": first,
-            "warm_runs": warm,
-            "summary": {
-                "wall_median_ms": round(wall_med, 2),
-                "wall_p90_ms": round(wall_p90, 2),
-                "t_content_median_ms": round(inproc_med, 2),
-                "peak_ram_median_mb": round(ram_med, 2),
-            },
-        }
-        results.append(entry)
-
-        if ns.budget_ms > 0 and wall_med > ns.budget_ms:
-            print(f"BUDGET FAIL: {exe.name} wall_median_ms={wall_med:.1f} > {ns.budget_ms:.1f}", file=sys.stderr)
-            failed = True
-        if ns.budget_kb > 0 and exe_kb > ns.budget_kb:
-            print(f"BUDGET FAIL: {exe.name} exe_kb={exe_kb:.1f} > {ns.budget_kb:.1f}", file=sys.stderr)
-            failed = True
-
+def main():
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="cmd", required=True)
+    for name in ("run", "audit", "compare"):
+        sub = commands.add_parser(name)
+        sub.add_argument("exes", nargs=2 if name == "compare" else "+")
+        sub.add_argument("--out", type=pathlib.Path)
+        sub.add_argument("--budget-kb", type=float)
+        if name == "audit":
+            sub.add_argument("--minimal", action="store_true")
+            sub.add_argument("--headless", action="store_true")
+        else:
+            sub.add_argument("--runs", type=int, default=30 if name == "compare" else 10)
+            sub.add_argument("--args", default="")
+            sub.add_argument("--trace", action="store_true")
+            sub.add_argument("--hidden", action="store_true")
+            sub.add_argument("--phase2", action="store_true")
+            sub.add_argument("--legacy", action="store_true")
+            sub.add_argument("--timeout-ms", type=int, default=10000)
+            sub.add_argument("--budget-ms", type=float)
+            sub.add_argument("--budget-inproc-ms", type=float)
+            sub.add_argument("--input", type=pathlib.Path)
+    ns = parser.parse_args()
+    if getattr(ns,"trace",False):
+        if ns.legacy or ns.cmd=="compare":
+            raise ValueError("trace mode requires a dedicated schema 2 run")
+        ns.args += " --bench-trace"
+    if getattr(ns,"hidden",False):
+        ns.phase2 = True
+    for limit in ("budget_kb","budget_ms","budget_inproc_ms"):
+        value = getattr(ns,limit,None)
+        if value is not None and (not math.isfinite(value) or value<=0):
+            raise ValueError(f"invalid {limit}")
+    paths = [pathlib.Path(p).resolve(strict=True) for p in ns.exes]
+    rows = [audit(p) for p in paths]
+    output = {"schema": 2, "results": rows, "status": "ok"}
+    failure = []
+    if ns.out and ns.out.exists():
+        raise ValueError("choose a new report name")
+    for row in rows:
+        if ns.budget_kb is not None and row["exe_bytes"] > ns.budget_kb*1024:
+            failure.append("size")
+    if ns.cmd == "audit":
+        for row in rows:
+            allowed = {"kernel32.dll"}
+            if ns.minimal:
+                allowed.update(("user32.dll", "gdi32.dll", "dwmapi.dll"))
+            if ns.minimal or ns.headless:
+                if set(row["imports"])-allowed or set(row["delay"])-(
+                        {"bcrypt.dll","ole32.dll","shell32.dll","imm32.dll","uxtheme.dll","dwrite.dll","advapi32.dll"}
+                        if ns.minimal else {"bcrypt.dll"}):
+                    failure.append("unexpected imports")
+        print(json.dumps(rows, indent=2))
+    else:
+        if ns.runs < (30 if ns.cmd == "compare" else 1) or ns.phase2 and ns.legacy:
+            raise ValueError("invalid run count or phase")
+        for path, row in zip(paths, rows):
+            row.update(warm_runs=[], environment={"os": platform.version(), "machine": row["machine"],
+                       "cpu": platform.processor(), "dpi": ctypes.windll.user32.GetDpiForSystem()},
+                       scenario={"args": ns.args, "phase2": ns.phase2, "legacy": ns.legacy, "hidden": ns.hidden,
+                       "input": hashlib.sha256(ns.input.read_bytes()).hexdigest() if ns.input else None})
+        def launch(i):
+            sample = run_once(paths[i], ns.args, ns.timeout_ms, ns.phase2, ns.legacy, ns.hidden)
+            if ns.trace and not sample.get("modules"):
+                raise RuntimeError("module trace missing")
+            return sample
+        for i, row in enumerate(rows):
+            row["first"] = launch(i)
+        for run in range(ns.runs):
+            order = range(len(rows))
+            for i in reversed(order) if run % 2 else order:
+                rows[i]["warm_runs"].append(dict(launch(i), pair=run))
+        for row in rows:
+            keys = ["wall_ms","t_content_ms","job_peak_commit_bytes"]
+            if not ns.legacy:
+                keys.append("working_set_bytes")
+            if ns.phase2:
+                keys += ["ready_ms","action_ms"]
+            if ns.hidden:
+                keys.append("first_open_ms")
+            row["summary"] = stats = {k: summary([r[k] for r in row["warm_runs"]])
+                                      for k in keys}
+            print(row["name"], row["exe_bytes"], stats)
+            for limit, key in ((ns.budget_ms, "wall_ms"), (ns.budget_inproc_ms, "t_content_ms")):
+                if limit is not None and stats[key]["p50"] > limit:
+                    failure.append(key)
+        if ns.cmd == "compare":
+            control = rows[0]["sha256"] == rows[1]["sha256"]
+            output["diff"] = diff = compare(*rows, control)
+            print(diff)
+            if any(d["signal"] for d in diff.values()):
+                failure.append("insufficient data" if control else "repeat regression check")
+    if failure:
+        print("FAIL", failure, file=sys.stderr)
+        output.update(status="failed", errors=failure)
     if ns.out:
-        out_path = pathlib.Path(ns.out)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps({"results": results}, indent=2), encoding="utf-8")
-
-    return 1 if failed else 0
+        ns.out.parent.mkdir(parents=True, exist_ok=True)
+        with ns.out.open("x", encoding="utf-8") as file:
+            json.dump(output, file, indent=2)
+    return int(bool(failure))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError, KeyError, TypeError, ValueError, struct.error) as error:
+        sys.exit(f"benchmark failed: {error}")

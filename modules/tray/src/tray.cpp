@@ -16,19 +16,42 @@ bool TrayIcon::Add(HWND hwnd, UINT callbackMsg, HICON icon, const std::string& t
     if (!hwnd) return false;
     hwnd_ = hwnd;
     uid_ = uid;
+    icon_ = icon;
+    message_ = callbackMsg;
+    tip_ = tooltipUtf8;
 
     NOTIFYICONDATAW nid{};
     nid.cbSize = sizeof(nid);
     nid.hWnd = hwnd_;
     nid.uID = uid_;
-    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     nid.uCallbackMessage = callbackMsg;
     nid.hIcon = icon ? icon : LoadIconW(nullptr, IDI_APPLICATION);
     auto tip = Utf8ToWide(tooltipUtf8);
     wcsncpy_s(nid.szTip, tip.c_str(), _TRUNCATE);
 
     added_ = Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
+    nid.uVersion = NOTIFYICON_VERSION_4;
+    if (added_ && !Shell_NotifyIconW(NIM_SETVERSION,&nid)) Remove();
     return added_;
+}
+
+bool TrayIcon::SetIcon(HICON icon) {
+    if (!added_ || !icon) return false;
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hwnd_;
+    nid.uID = uid_;
+    nid.uFlags = NIF_ICON;
+    nid.hIcon = icon;
+    if (!Shell_NotifyIconW(NIM_MODIFY,&nid)) return false;
+    icon_ = icon;
+    return true;
+}
+
+bool TrayIcon::Restore() {
+    added_ = false;
+    return Add(hwnd_,message_,icon_,tip_,uid_);
 }
 
 void TrayIcon::SetTooltip(const std::string& tooltipUtf8) {
@@ -37,7 +60,8 @@ void TrayIcon::SetTooltip(const std::string& tooltipUtf8) {
     nid.cbSize = sizeof(nid);
     nid.hWnd = hwnd_;
     nid.uID = uid_;
-    nid.uFlags = NIF_TIP;
+    tip_ = tooltipUtf8;
+    nid.uFlags = NIF_TIP | NIF_SHOWTIP;
     auto tip = Utf8ToWide(tooltipUtf8);
     wcsncpy_s(nid.szTip, tip.c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &nid);
@@ -72,16 +96,23 @@ void TrayIcon::ShowContextMenu(const std::vector<TrayMenuItem>& items) const {
     if (!hwnd_ || items.empty()) return;
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
-    for (const auto& item : items) {
+    auto append = [](auto&& self, HMENU parent, const std::vector<TrayMenuItem>& entries) -> void {
+    for (const auto& item : entries) {
         if (item.separator) {
-            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+            AppendMenuW(parent, MF_SEPARATOR, 0, nullptr);
         } else {
             UINT flags = MF_STRING;
             if (item.checked) flags |= MF_CHECKED;
             if (item.disabled) flags |= MF_GRAYED;
-            AppendMenuW(menu, flags, item.id, Utf8ToWide(item.label).c_str());
+            if (item.children.empty()) AppendMenuW(parent, flags, item.id, Utf8ToWide(item.label).c_str());
+            else if (HMENU child = CreatePopupMenu()) {
+                self(self,child,item.children);
+                if (!AppendMenuW(parent,flags|MF_POPUP,(UINT_PTR)child,Utf8ToWide(item.label).c_str())) DestroyMenu(child);
+            }
         }
     }
+    };
+    append(append,menu,items);
     POINT pt{};
     GetCursorPos(&pt);
     SetForegroundWindow(hwnd_);
@@ -100,12 +131,13 @@ bool ParseHotkey(const std::string& spec, UINT& outMods, UINT& outVk) {
         size_t plus = s.find('+', pos);
         std::string tok = ToLowerAscii(Trim(s.substr(pos, plus == std::string::npos ? std::string::npos : plus - pos)));
         pos = (plus == std::string::npos) ? (s.size() + 1) : (plus + 1);
-        if (tok.empty()) continue;
+        if (tok.empty() || outVk) return false;
+        UINT previous = outMods;
         if (tok == "ctrl" || tok == "control") outMods |= MOD_CONTROL;
         else if (tok == "alt") outMods |= MOD_ALT;
         else if (tok == "shift") outMods |= MOD_SHIFT;
         else if (tok == "win") outMods |= MOD_WIN;
-        else if (tok.size() >= 2 && tok[0] == 'f') {
+        else if (tok.size() >= 2 && tok.size()<=3 && tok[0] == 'f') {
             int fn = 0;
             bool digits = true;
             for (size_t i = 1; i < tok.size(); i++) {
@@ -121,6 +153,17 @@ bool ParseHotkey(const std::string& spec, UINT& outMods, UINT& outVk) {
         else if (tok == "end") outVk = VK_END;
         else if (tok == "pause") outVk = VK_PAUSE;
         else if (tok == "space") outVk = VK_SPACE;
+        else if (tok == "left") outVk = VK_LEFT;
+        else if (tok == "right") outVk = VK_RIGHT;
+        else if (tok == "up") outVk = VK_UP;
+        else if (tok == "down") outVk = VK_DOWN;
+        else if (tok == "esc" || tok == "escape") outVk = VK_ESCAPE;
+        else if (tok == "tab") outVk = VK_TAB;
+        else if (tok == "pgup") outVk = VK_PRIOR;
+        else if (tok == "pgdn") outVk = VK_NEXT;
+        else if (tok == "printscreen") outVk = VK_SNAPSHOT;
+        else return false;
+        if (!outVk && outMods==previous) return false;
     }
     return outVk != 0;
 }

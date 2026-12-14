@@ -1,14 +1,9 @@
 #pragma once
-
 #include "winzero/platform.h"
-
-#include <cstdint>
-#include <filesystem>
-#include <string>
-#include <vector>
+#include "winzero/version.h"
+#include <functional>
 
 namespace wz {
-
 struct ReleaseInfo {
     bool checked = false;
     bool available = false;
@@ -22,26 +17,36 @@ struct ReleaseInfo {
     std::string error;
 };
 
-// Zero-OpenSSL WinHTTP helper (winhttp.dll is delay-loaded; call off the Frame 0 critical path!)
+enum class Channel { Stable, Preview };
+struct ReleasePolicy {
+    std::string repo, product, current;
+    Channel channel = Channel::Stable;
+#if defined(_M_ARM64)
+    std::string arch = "arm64";
+#else
+    std::string arch = "x64";
+#endif
+};
+struct Transfer {
+    std::stop_token cancel;
+    std::function<void(size_t, size_t)> progress;
+};
+ReleaseInfo SelectRelease(const std::string& json, const ReleasePolicy& policy);
+ReleaseInfo CheckReleases(const ReleasePolicy& policy, const Transfer& transfer = {},
+                          const std::string& agent = "WinZero/" WINZERO_VERSION_STR);
+bool MatchChecksum(const std::string& manifest, const std::string& name, const std::string& hash);
 bool WinHttpGet(const std::string& urlUtf8, std::vector<uint8_t>& outBody, DWORD& outStatus,
-                std::string& outErr, const std::string& userAgent = "WinZero/0.1",
+                std::string& outErr, const std::string& userAgent = "WinZero/" WINZERO_VERSION_STR,
                 const std::string& extraHeaders = "", const std::string& proxyUtf8 = "",
                 DWORD timeoutMs = 15000, size_t maxBytes = 128u << 20);
-
-// Queries GitHub Releases API (/repos/<owner>/<repo>/releases/latest) with zero JSON-library bloat.
-// Picks the first .exe asset whose lowercase name contains assetKeyword (default "setup"),
-// plus a matching .sha256 sidecar asset if published alongside it.
 ReleaseInfo CheckGitHubRelease(const std::string& githubRepo, const std::string& currentVersion,
                                const std::string& assetKeyword = "setup",
-                               const std::string& userAgent = "WinZero/0.1");
+                               const std::string& userAgent = "WinZero/" WINZERO_VERSION_STR);
 
-// Downloads the release installer to %TEMP%\<tempSubdir>\<asset>, verifies SHA-256 via bcrypt when
-// sha256_url is present (or fails if requireSha256 is true and no hash was published).
+// The checksum is mandatory even for legacy calls passing false. Never launches.
 bool DownloadAndVerifyInstaller(const ReleaseInfo& info, const std::wstring& tempSubdir,
                                 bool requireSha256, std::filesystem::path& outInstallerPath,
-                                std::string& outErr, const std::string& userAgent = "WinZero/0.1");
-
-// Launches a downloaded installer (e.g. "/S" for WinZero self-extracting setup or Inno Setup "/SILENT ...").
-bool LaunchInstaller(const std::filesystem::path& installerPath, const std::wstring& args, std::string& outErr);
-
+                                std::string& outErr, const std::string& userAgent = "WinZero/" WINZERO_VERSION_STR,
+                                const Transfer& transfer = {});
+bool LaunchInstaller(const std::filesystem::path&, const std::wstring&, std::string& error);
 }  // namespace wz

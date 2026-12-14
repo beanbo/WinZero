@@ -4,6 +4,7 @@
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
 #include <netfw.h>
+#include "policy.h"
 #include <oleauto.h>
 #include <shellapi.h>
 
@@ -95,80 +96,60 @@ std::vector<LanAddress> DetectLanAddresses(int port) {
 FirewallPortStatus GetFirewallPortStatus(const std::string& appName, int port) {
     FirewallPortStatus ps;
     ps.port = port;
+    ps.status_text = "Firewall status unknown";
+    if (port < 1 || port > 65535 || appName.empty() || appName.size() > 96 ||
+        appName.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._- ") != appName.npos) {
+        ps.error = "Invalid firewall rule parameters";
+        return ps;
+    }
     ps.rule_name = MakeRuleName(appName, port);
-    std::wstring ruleW = Utf8ToWide(ps.rule_name);
-    std::string pStr = std::to_string(port);
-
     ScopedCom com(COINIT_MULTITHREADED);
     INetFwPolicy2* policy = nullptr;
-    if (SUCCEEDED(CoCreateInstance(__uuidof(NetFwPolicy2), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&policy))) && policy) {
-        VARIANT_BOOL privEnabled = VARIANT_TRUE;
-        policy->get_FirewallEnabled(NET_FW_PROFILE2_PRIVATE, &privEnabled);
-        if (privEnabled == VARIANT_FALSE) {
-            ps.open = true;
-            ps.status_text = "Port " + pStr + " is reachable";
-            ps.detail_text = "Windows Firewall for Private networks is off.";
-            policy->Release();
-            return ps;
-        }
-
-        INetFwRules* rules = nullptr;
-        if (SUCCEEDED(policy->get_Rules(&rules)) && rules) {
-            BSTR bName = SysAllocString(ruleW.c_str());
-            INetFwRule* rule = nullptr;
-            if (SUCCEEDED(rules->Item(bName, &rule)) && rule) {
-                VARIANT_BOOL en = VARIANT_FALSE;
-                NET_FW_RULE_DIRECTION dir = NET_FW_RULE_DIR_OUT;
-                NET_FW_ACTION act = NET_FW_ACTION_BLOCK;
-                rule->get_Enabled(&en);
-                rule->get_Direction(&dir);
-                rule->get_Action(&act);
-                if (en == VARIANT_TRUE && dir == NET_FW_RULE_DIR_IN && act == NET_FW_ACTION_ALLOW) {
-                    ps.open = true;
-                    ps.status_text = "Port " + pStr + " is open for LAN";
-                    ps.detail_text = "Rule \"" + ps.rule_name + "\" is active in Windows Firewall.";
-                }
-                rule->Release();
+    if ((!com.Ok() && com.Result()!=RPC_E_CHANGED_MODE) || FAILED(CoCreateInstance(__uuidof(NetFwPolicy2),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&policy)))) {
+        ps.error = "Firewall service unavailable";
+        return ps;
+    }
+    INetFwRules* rules = nullptr;
+    long active = 0;
+    if (SUCCEEDED(policy->get_CurrentProfileTypes(&active)) && SUCCEEDED(policy->get_Rules(&rules))) {
+        BSTR name = SysAllocString(Utf8ToWide(ps.rule_name).c_str());
+        INetFwRule* rule = nullptr;
+        HRESULT hr = rules->Item(name,&rule);
+        SysFreeString(name);
+        if (SUCCEEDED(hr) && rule) {
+            VARIANT_BOOL enabled = VARIANT_FALSE;
+            NET_FW_RULE_DIRECTION dir{};
+            NET_FW_ACTION action{};
+            long proto = 0, profiles = 0;
+            BSTR ports = nullptr, program = nullptr;
+            wchar_t path[32768]{};
+            auto length = GetModuleFileNameW(nullptr,path,(DWORD)std::size(path));
+            if (SUCCEEDED(rule->get_Enabled(&enabled)) && SUCCEEDED(rule->get_Direction(&dir)) &&
+                SUCCEEDED(rule->get_Action(&action)) && SUCCEEDED(rule->get_Protocol(&proto)) &&
+                SUCCEEDED(rule->get_Profiles(&profiles)) && SUCCEEDED(rule->get_LocalPorts(&ports)) &&
+                SUCCEEDED(rule->get_ApplicationName(&program))) {
+                ps.open = length && length<std::size(path) && detail::MatchesPrivateRule(
+                    active,profiles,enabled==VARIANT_TRUE,dir,action,proto,ports,program,port,path);
+                ps.status_text = ps.open ? "Matching private rule" : "Rule inactive or different";
             }
-            SysFreeString(bName);
-            rules->Release();
+            SysFreeString(ports);
+            SysFreeString(program);
+            rule->Release();
+        } else if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) {
+            ps.status_text = "Rule absent";
         }
-        policy->Release();
+        rules->Release();
     }
-
-    if (!ps.open) {
-        ps.status_text = "Port " + pStr + " is blocked by Firewall";
-        ps.detail_text = "Open port " + pStr + " to allow devices on your private Wi-Fi / LAN.";
-    }
+    policy->Release();
+    if (ps.status_text == "Firewall status unknown") ps.error = "Cannot inspect policy";
+    ps.detail_text = "A local rule does not establish network reachability.";
     return ps;
 }
 
 FirewallPortStatus OpenFirewallPortUac(const std::string& appName, int port) {
-    std::string rn = MakeRuleName(appName, port);
-    std::wstring rnW = Utf8ToWide(rn);
-    std::wstring cmd =
-        L"/c netsh advfirewall firewall delete rule name=\"" + rnW + L"\" >nul 2>&1 & "
-        L"netsh advfirewall firewall add rule name=\"" + rnW +
-        L"\" dir=in action=allow protocol=TCP localport=" + std::to_wstring(port) + L" profile=private,domain";
-
-    SHELLEXECUTEINFOW sei{};
-    sei.cbSize = sizeof(sei);
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-    sei.lpVerb = L"runas";
-    sei.lpFile = L"cmd.exe";
-    sei.lpParameters = cmd.c_str();
-    sei.nShow = SW_HIDE;
-
-    if (!ShellExecuteExW(&sei)) {
-        auto st = GetFirewallPortStatus(appName, port);
-        st.error = "Administrator permission prompt was cancelled.";
-        return st;
-    }
-    if (sei.hProcess) {
-        WaitForSingleObject(sei.hProcess, 15000);
-        CloseHandle(sei.hProcess);
-    }
-    return GetFirewallPortStatus(appName, port);
+    auto status = GetFirewallPortStatus(appName, port);
+    if (!status.open && status.error.empty()) status.error = "Use Windows Firewall settings to review access";
+    return status;
 }
 
 }  // namespace wz

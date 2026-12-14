@@ -4,7 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <sstream>
+#include <mutex>
+#include <charconv>
 
 namespace wz {
 
@@ -31,7 +32,10 @@ std::string UnescapeVal(const std::string& v) {
             char n = v[++i];
             if (n == 'n') out.push_back('\n');
             else if (n == 'r') out.push_back('\r');
-            else out.push_back(n);
+            else {
+                if (n != '\\') out.push_back('\\');
+                out.push_back(n);
+            }
         } else {
             out.push_back(v[i]);
         }
@@ -46,35 +50,119 @@ SettingsStore SettingsStore::ForApp(const std::wstring& appName, const std::wstr
     return SettingsStore(UserDataDir(appName) / fileName);
 }
 
+namespace {
+constexpr char kFormat[] = "# WinZero Settings v2\n";
+bool ValidName(const std::string& name) {
+    return !name.empty() && name == Trim(name) && name.find_first_of("[]=\r\n") == std::string::npos &&
+           name[0] != ';' && name[0] != '#' && name.find('\0') == std::string::npos && !Utf8ToWide(name).empty();
+}
+
+template<class T>
+T Number(const std::string& value, T fallback) {
+    T number{};
+    auto end = value.data()+value.size();
+    auto result = std::from_chars(value.data(), end, number);
+    return result.ec == std::errc{} && result.ptr == end && std::isfinite(number) ? number : fallback;
+}
+}  // namespace
+
 bool SettingsStore::Load() {
-    kv_.clear();
-    if (path_.empty()) return false;
     std::string text;
-    if (!ReadFileString(path_, text)) return false;
-    size_t pos = 0;
-    while (pos < text.size()) {
-        size_t nl = text.find('\n', pos);
-        std::string line = text.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
-        pos = (nl == std::string::npos) ? text.size() : nl + 1;
-        line = Trim(line);
-        if (line.empty() || line[0] == '#' || line[0] == ';') continue;
-        size_t eq = line.find('=');
-        if (eq == std::string::npos) continue;
-        std::string k = Trim(line.substr(0, eq));
-        std::string v = UnescapeVal(Trim(line.substr(eq + 1)));
-        if (!k.empty()) kv_[k] = v;
+    return !path_.empty() && ReadFileString(path_,text) && Parse(std::move(text));
+}
+
+bool SettingsStore::CanMigrateForApp(const std::wstring& appName, const std::wstring& fileName) {
+    wchar_t local[32768]{};
+    auto n=GetEnvironmentVariableW(L"LOCALAPPDATA",local,(DWORD)std::size(local));
+    if (!n || n>=std::size(local) || appName.empty() || fileName.empty()) return false;
+    return SettingsStore(std::filesystem::path(local)/appName/fileName).CanMigrate();
+}
+
+bool SettingsStore::CanMigrate() const {
+    if (path_.empty()) return false;
+    const DWORD attr = GetFileAttributesW(path_.c_str());
+    if (attr==INVALID_FILE_ATTRIBUTES) {
+        const auto error=GetLastError();
+        return error==ERROR_FILE_NOT_FOUND || error==ERROR_PATH_NOT_FOUND;
     }
+    if (attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+    SettingsStore source(path_), check;
+    std::string encoded;
+    return source.Load() && source.Serialize(encoded) && check.Parse(std::move(encoded)) &&
+           source.kv_==check.kv_ && source.sections_==check.sections_ && source.bom_==check.bom_;
+}
+
+bool SettingsStore::Parse(std::string text) {
+    if (text.find('\0') != std::string::npos || (!text.empty() && Utf8ToWide(text).empty())) return false;
+    SettingsStore next(path_);
+    next.bom_ = text.starts_with("\xef\xbb\xbf");
+    if (next.bom_) text.erase(0, 3);
+    const bool versioned = text.starts_with(kFormat) || text.starts_with("# WinZero Settings v2\r\n");
+    if (!versioned && text.starts_with("# WinZero Settings v")) return false;
+    const bool old = text.starts_with("# WinZero Settings\n") || text.starts_with("# WinZero Settings\r\n");
+    std::string section;
+    for (size_t pos = 0; pos < text.size();) {
+        auto nl = text.find('\n', pos);
+        auto line = text.substr(pos, nl-pos);
+        pos = nl == std::string::npos ? text.size() : nl+1;
+        if (line.ends_with('\r')) line.pop_back();
+        auto trimmed = Trim(line);
+        if (trimmed.empty() || trimmed[0]=='#' || trimmed[0]==';') continue;
+        if (trimmed[0]=='[' && trimmed.back()==']') {
+            section = trimmed.substr(1,trimmed.size()-2);
+            if (!ValidName(section)) return false;
+            continue;
+        }
+        auto eq = line.find('=');
+        if (eq == std::string::npos) return false;
+        auto key = Trim(line.substr(0,eq));
+        if (!ValidName(key)) return false;
+        auto value = line.substr(eq+1);
+        if (old && value.starts_with(' ')) value.erase(0,1);
+        else if (!versioned && !old) value = Trim(value);
+        auto& store = section.empty() ? next.kv_ : next.sections_[section];
+        if (!store.emplace(key, UnescapeVal(value)).second) return false;
+    }
+    *this = std::move(next);
     return true;
 }
 
 bool SettingsStore::Save() const {
-    if (path_.empty()) return false;
-    std::ostringstream ss;
-    ss << "# WinZero Settings\n";
-    for (const auto& [k, v] : kv_) {
-        ss << k << " = " << EscapeVal(v) << "\n";
+    std::string text;
+    return !path_.empty() && Serialize(text) && WriteFileString(path_,text);
+}
+
+bool SettingsStore::Serialize(std::string& text) const {
+    text = bom_ ? "\xef\xbb\xbf" : "";
+    text += kFormat;
+    auto append = [&](const auto& map) {
+        for (const auto& [key, value] : map) {
+            if (!ValidName(key) || value.find('\0') != std::string::npos ||
+                (!value.empty() && Utf8ToWide(value).empty())) return false;
+            text += key + "=" + EscapeVal(value) + "\n";
+        }
+        return true;
+    };
+    if (!append(kv_)) return false;
+    for (const auto& [section, map] : sections_) {
+        if (!ValidName(section)) return false;
+        text += "[" + section + "]\n";
+        if (!append(map)) return false;
     }
-    return WriteFileString(path_, ss.str());
+    return true;
+}
+
+std::string SettingsStore::Get(const std::string& section, const std::string& key, const std::string& fallback) const {
+    if (section.empty()) return GetString(key, fallback);
+    auto pos = sections_.find(section);
+    if (pos == sections_.end()) return fallback;
+    auto value = pos->second.find(key);
+    return value == pos->second.end() ? fallback : value->second;
+}
+
+void SettingsStore::Set(const std::string& section, const std::string& key, const std::string& value) {
+    if (section.empty()) SetString(key, value);
+    else sections_[section][key] = value;
 }
 
 bool SettingsStore::Has(const std::string& key) const {
@@ -89,13 +177,7 @@ std::string SettingsStore::GetString(const std::string& key, const std::string& 
 int SettingsStore::GetInt(const std::string& key, int fallback) const {
     auto it = kv_.find(key);
     if (it == kv_.end()) return fallback;
-    try { return std::stoi(it->second); } catch (...) { return fallback; }
-}
-
-double SettingsStore::GetDouble(const std::string& key, double fallback) const {
-    auto it = kv_.find(key);
-    if (it == kv_.end()) return fallback;
-    try { return std::stod(it->second); } catch (...) { return fallback; }
+    return Number(it->second, fallback);
 }
 
 bool SettingsStore::GetBool(const std::string& key, bool fallback) const {
@@ -109,11 +191,6 @@ bool SettingsStore::GetBool(const std::string& key, bool fallback) const {
 
 void SettingsStore::SetString(const std::string& key, const std::string& value) { kv_[key] = value; }
 void SettingsStore::SetInt(const std::string& key, int value) { kv_[key] = std::to_string(value); }
-void SettingsStore::SetDouble(const std::string& key, double value) {
-    std::ostringstream ss;
-    ss << value;
-    kv_[key] = ss.str();
-}
 void SettingsStore::SetBool(const std::string& key, bool value) { kv_[key] = value ? "true" : "false"; }
 void SettingsStore::Remove(const std::string& key) { kv_.erase(key); }
 
@@ -123,7 +200,7 @@ bool RegGetString(const std::wstring& subKey, const std::wstring& valueName, std
     DWORD cb = 0, type = 0;
     bool ok = false;
     if (RegQueryValueExW(k, valueName.c_str(), nullptr, &type, nullptr, &cb) == ERROR_SUCCESS &&
-        (type == REG_SZ || type == REG_EXPAND_SZ) && cb >= sizeof(wchar_t)) {
+        (type == REG_SZ || type == REG_EXPAND_SZ) && cb >= sizeof(wchar_t) && !(cb % sizeof(wchar_t))) {
         std::wstring buf(cb / sizeof(wchar_t), L'\0');
         if (RegQueryValueExW(k, valueName.c_str(), nullptr, nullptr, (LPBYTE)buf.data(), &cb) == ERROR_SUCCESS) {
             while (!buf.empty() && buf.back() == L'\0') buf.pop_back();
@@ -172,27 +249,48 @@ bool GetAutostart(const std::wstring& appName) {
     return RegGetString(kRunRegKey, appName, val) && !val.empty();
 }
 
-bool SetAutostart(const std::wstring& appName, bool enabled, const std::wstring& extraArgs) {
-    HKEY k = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunRegKey, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return false;
-    if (enabled) {
-        wchar_t exe[MAX_PATH * 4]{};
-        GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
-        std::wstring val = std::wstring(L"\"") + exe + L"\"";
-        if (!extraArgs.empty()) {
-            val += L" ";
-            val += extraArgs;
-        }
-        RegSetValueExW(k, appName.c_str(), 0, REG_SZ, (const BYTE*)val.c_str(),
-                       (DWORD)((val.size() + 1) * sizeof(wchar_t)));
+AutostartResult ChangeAutostart(const std::wstring& appName, bool enabled, const std::wstring& extraArgs) {
+    if (appName.empty() || appName.find(L'\0') != std::wstring::npos || extraArgs.find(L'\0') != std::wstring::npos)
+        return {false, false, ERROR_INVALID_PARAMETER};
+    HKEY k{};
+    auto err = RegOpenKeyExW(HKEY_CURRENT_USER, kRunRegKey, 0, KEY_SET_VALUE | KEY_QUERY_VALUE, &k);
+    if (err == ERROR_FILE_NOT_FOUND && enabled)
+        err = RegCreateKeyExW(HKEY_CURRENT_USER, kRunRegKey, 0, nullptr, 0,
+                              KEY_SET_VALUE | KEY_QUERY_VALUE, nullptr, &k, nullptr);
+    if (!enabled && err == ERROR_FILE_NOT_FOUND) return {true, false, ERROR_SUCCESS};
+    if (err != ERROR_SUCCESS) return {false, GetAutostart(appName), err};
+    wchar_t exe[32768]{};
+    DWORD n = GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
+    std::wstring command = std::wstring(L"\"") + exe + L"\"";
+    std::wstring old;
+    LSTATUS prior = RegQueryValueExW(k,appName.c_str(),nullptr,nullptr,nullptr,nullptr);
+    if (!n || n >= std::size(exe)) err = ERROR_BAD_PATHNAME;
+    else if (prior != ERROR_FILE_NOT_FOUND &&
+             (!RegGetString(kRunRegKey, appName, old) || (old != command && !old.starts_with(command+L" "))))
+        err = ERROR_ALREADY_EXISTS;
+    else if (enabled) {
+        if (!extraArgs.empty()) command += L" " + extraArgs;
+        err = RegSetValueExW(k,appName.c_str(),0,REG_SZ,(const BYTE*)command.c_str(),
+                             (DWORD)((command.size()+1)*sizeof(wchar_t)));
     } else {
-        RegDeleteValueW(k, appName.c_str());
+        err = RegDeleteValueW(k, appName.c_str());
+        if (err == ERROR_FILE_NOT_FOUND) err = ERROR_SUCCESS;
     }
+    auto query = RegQueryValueExW(k,appName.c_str(),nullptr,nullptr,nullptr,nullptr);
     RegCloseKey(k);
-    return GetAutostart(appName);
+    std::wstring current;
+    bool actual = RegGetString(kRunRegKey, appName, current) && !current.empty();
+    if (!err && (enabled ? current != command : query != ERROR_FILE_NOT_FOUND)) err = ERROR_INVALID_DATA;
+    return {!err, actual, err};
+}
+
+bool SetAutostart(const std::wstring& appName, bool enabled, const std::wstring& extraArgs) {
+    return ChangeAutostart(appName, enabled, extraArgs).enabled;
 }
 
 ResourceStats GetResourceStats() {
+    static std::mutex mutex;
+    std::lock_guard lock(mutex);
     static uint64_t prevWall = 0;
     static uint64_t prevProc = 0;
     static double lastCpu = 0.0;

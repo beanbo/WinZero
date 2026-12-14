@@ -31,6 +31,7 @@ struct Theme {
 
     static Theme Dark();
     static Theme Light();
+    static Theme HighContrast();
 };
 
 enum class ButtonStyle { Secondary = 0, Primary, Success, Danger, Ghost };
@@ -40,6 +41,9 @@ struct HitRegion {
     std::string id;
     std::string tooltip;
     std::function<void()> on_click;
+    std::string label;
+    DWORD role = BS_PUSHBUTTON;
+    bool checked = false;
 };
 
 // Lightweight immediate-mode UI helpers over wz::Canvas (hit-testing, widgets, toast, tooltip)
@@ -51,12 +55,20 @@ public:
     const Theme& GetTheme() const { return theme_; }
 
     void BeginFrame(float widthDip, float heightDip);
+    void BeginPartialFrame(const std::vector<RECT>& dirty, int movedPx, float scale);
     void AddHit(float l, float t, float r, float b, const std::string& id,
                 std::function<void()> onClick, const std::string& tooltip = "");
 
     // Input dispatch (called by AppWindow)
     bool HandleMouseMove(float xDip, float yDip);  // returns true if hover state changed
     bool HandleMouseLeave();
+    bool PointerDown(float x, float y);
+    bool PointerUp(float x, float y);
+    void CancelPress() { pressed_.clear(); }
+    bool HandleKey(UINT key, bool reverse = false);
+    const std::string& Focused() const { return focus_; }
+    void DrawFocus(Canvas& c) const;
+    void BeginModal() { hits_.clear(); hovered_id_.clear(); }
     bool HandleClick(float xDip, float yDip);      // returns true if a region handled the click
 
     bool IsHovered(const std::string& id) const { return !id.empty() && hovered_id_ == id; }
@@ -85,8 +97,13 @@ public:
     void DrawTooltip(Canvas& c) const;
 
 private:
+    friend class AppWindow;
+    void AddWidget(float l, float t, float r, float b, const std::string& id,
+                   std::function<void()> onClick, const std::string& tooltip,
+                   const std::string& label, DWORD role, bool checked);
     Theme theme_;
     std::vector<HitRegion> hits_;
+    std::string focus_, pressed_;
     std::string hovered_id_;
     std::string hovered_tooltip_;
     float mouse_x_ = -1000.0f;
@@ -105,7 +122,7 @@ public:
     NativeEditHost& operator=(const NativeEditHost&) = delete;
 
     void Init(HWND parent, HINSTANCE hInst, float dpiScale, const Theme& theme);
-    HWND CreateEdit(int controlId, bool password = false, bool readOnly = false);
+    HWND CreateEdit(int controlId, bool password = false, bool readOnly = false, bool multiline = false, const std::wstring& placeholder = {});
     void SetBoundsDip(HWND edit, float x, float y, float w, float h, bool visible = true);
     void SetVisible(HWND edit, bool visible);
     void UpdateDpiAndTheme(float dpiScale, const Theme& theme);

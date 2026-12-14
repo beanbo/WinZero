@@ -1,12 +1,28 @@
 #include "winzero/winzero.h"
 #include "winzero_app_version.h"
 
+#include <algorithm>
 #include <cstdio>
 
 class StarterApp final : public wz::AppWindow {
 protected:
     void OnAfterFirstFrame() override {
-        boot_ms_ = (wz::MonotonicSec() - BootStartSec()) * 1000.0;
+        if (IsBenchMode() && std::find(CliArgs().begin(), CliArgs().end(), "--delay-service") != CliArgs().end()) {
+            StartWorker([this](std::stop_token stop) {
+                Sleep(500);
+                if (!stop.stop_requested()) PostToUi([this] { MarkReady(); });
+            });
+            return;
+        }
+        MarkReady();
+        boot_ms_ = FirstSubmitMs();
+    }
+
+    bool OnBenchAction() override {
+        const auto point = MAKELPARAM((int)(70 * DpiScale()), (int)(220 * DpiScale()));
+        SendMessageW(Handle(), WM_LBUTTONDOWN, MK_LBUTTON, point);
+        SendMessageW(Handle(), WM_LBUTTONUP, 0, point);
+        return clicks_ == 1;
     }
 
     void OnPaint(wz::Canvas& c, wz::UiContext& ui) override {
@@ -16,8 +32,9 @@ protected:
         const float cardW = w - pad * 2.0f;
 
         // Top bar
-        c.DrawTextUtf8(WZ_APP_NAME, pad, 22.0f, 320.0f, 30.0f, 22.0f, t.text, true);
-        ui.Pill(c, std::string("v") + WZ_APP_VERSION_STR, pad + 200.0f, 26.0f, t.accent_bg, t.accent, t.accent);
+        float labelWidth = std::min(c.MeasureTextWidthUtf8(WZ_APP_NAME, 22.0f, true)+2, w-pad*2-264);
+        c.DrawTextUtf8(WZ_APP_NAME, pad, 22.0f, labelWidth, 30.0f, 22.0f, t.text, true);
+        ui.Pill(c, std::string("v") + WZ_APP_VERSION_STR, pad + labelWidth + 12.0f, 26.0f, t.accent_bg, t.accent, t.accent);
 
         ui.Button(c, "theme_btn", t.is_dark ? "Light Theme" : "Dark Theme",
                   w - pad - 120.0f, 20.0f, 120.0f, 34.0f,
@@ -35,7 +52,7 @@ protected:
 
         char stats[128];
         if (boot_ms_ > 0.0) {
-            snprintf(stats, sizeof(stats), "Frame 0 ready in %.1f ms  |  Clicks: %d", boot_ms_, clicks_);
+            snprintf(stats, sizeof(stats), "Frame 0 submitted in %.1f ms  |  Clicks: %d", boot_ms_, clicks_);
         } else {
             snprintf(stats, sizeof(stats), "Frame 0 rendered  |  Clicks: %d", clicks_);
         }
@@ -64,6 +81,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     wz::WindowOptions opts;
     opts.title = std::string(WZ_APP_NAME) + " v" + WZ_APP_VERSION_STR;
     opts.class_name = "WinZero.Starter";
+    opts.min_width_dip = 560;
     opts.width_dip = 760;
     opts.height_dip = 420;
     opts.single_instance_mutex = "Local\\WinZero_Starter_SingleInstance";

@@ -1,0 +1,61 @@
+name: Verified release draft
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Successful Windows workflow run on the tag
+        required: true
+      expected_sha:
+        description: Reviewed 40-character commit
+        required: true
+      manifest_sha256:
+        description: SHA-256 of manifest from the accepted VM run
+        required: true
+      acceptance_sha256:
+        description: SHA-256 of the accepted release evidence
+        required: true
+permissions: {}
+jobs:
+  draft:
+    if: github.ref_type == 'tag' && github.sha == inputs.expected_sha
+    runs-on: windows-2022
+    environment: winzero-release
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate provenance and draft without rebuilding
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.build_run }}
+          MANIFEST: ${{ inputs.manifest_sha256 }}
+          ACCEPTANCE: ${{ inputs.acceptance_sha256 }}
+          REVIEWED: ${{ vars.WINZERO_APPROVAL_SHA256 }}
+        run: |
+          if ($env:RUN_ID -notmatch '^[1-9][0-9]*$' -or $env:MANIFEST -cnotmatch '^[a-f0-9]{64}$' -or
+              $env:ACCEPTANCE -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid review inputs' }
+          $tag = $env:GITHUB_REF_NAME
+          if ("v$(Get-Content VERSION)" -cne $tag) {throw 'Tag and SDK differ'}
+          $binding = "$tag/$env:GITHUB_SHA/$env:RUN_ID/$env:MANIFEST/$env:ACCEPTANCE"
+          $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($binding))).ToLowerInvariant()
+          if ($hash -cne $env:REVIEWED) {throw 'This exact package has no protected approval'}
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN_ID" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $run.head_sha -cne $env:GITHUB_SHA -or $run.event -ne 'push' -or
+              $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY -or
+              $run.path -ne '.github/workflows/test.yml' -or $run.conclusion -ne 'success') {throw 'Wrong build'}
+          gh run download $env:RUN_ID -n WinZero-x64-tag -D dist
+          if ($LASTEXITCODE) {throw 'No tested artifact'}
+          python scripts/check-package.py dist --tag $tag --sha $env:GITHUB_SHA --manifest-hash $env:MANIFEST --release
+          if ($LASTEXITCODE) {throw 'Package rejected'}
+          $assets = (Get-ChildItem dist -File).FullName
+          $options = @('--draft','--verify-tag','--title',$tag,'--notes-file','CHANGELOG.md')
+          if ($tag.Contains('-rc.')) { $options += '--prerelease' }
+          gh release create $tag @options @assets
+          if ($LASTEXITCODE) {throw 'Draft creation failed'}
+          gh release download $tag --dir retrieved
+          if ($LASTEXITCODE) {throw 'Draft retrieval failed'}
+          python scripts/check-package.py retrieved --tag $tag --sha $env:GITHUB_SHA --manifest-hash $env:MANIFEST --release

@@ -1,0 +1,99 @@
+"""Package an installed, tested SDK and its exact Release binaries. Does not publish."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"bench"))
+from pe import audit
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def git(*args):
+    return subprocess.check_output(["git","-C",ROOT,*args],text=True).strip()
+
+
+def private(data):
+    data = data.lower().replace(b"\0",b"").replace(b"/",b"\\")
+    return any(s in data for s in (b":\\users\\",b":\\main\\projects\\",b"-----begin private key-----",
+                                  b"ghp_",b"github_pat_"))
+
+
+def package(build, sdk, out, arch, sha):
+    require(git("rev-parse","HEAD")==sha and not git("status","--porcelain","--untracked-files=no"),
+            "unexpected revision or modified tracked files")
+    version = (ROOT/"VERSION").read_text().strip()
+    require((sdk/"share/WinZero/VERSION").read_text().strip()==version,"wrong SDK")
+    require(f'WINZERO_VERSION_STR "{version}"' in (sdk/"include/winzero/version.h").read_text(),"wrong header")
+    components = ["base","core",*(ROOT/"cmake/modules.txt").read_text().splitlines()]
+    for component in components:
+        require((sdk/"lib"/f"winzero_{component}.lib").is_file(),f"missing {component}")
+    for path in ("share/WinZero/LICENSE","share/WinZero/licenses/qrcodegen/qrcodegen.hpp",
+                 "share/WinZero/cmake/WinZeroApp.cmake","lib/cmake/WinZero/WinZeroConfig.cmake"):
+        require((sdk/path).is_file(),f"missing {path}")
+    metadata = dict(schema=1,commit=sha,version=version,arch=arch,modules=components,files={},
+                    trust="manual-only",third_party=[dict(name="Nayuki qrcodegen",license="MIT",
+                    source_sha256=digest(ROOT/"third_party/qrcodegen/qrcodegen.cpp"))])
+    headers = sorted((sdk/"include/winzero").glob("*.h"))
+    public = sorted(list((ROOT/"core/include/winzero").glob("*.h"))+
+                    list((ROOT/"modules").glob("*/include/winzero/*.h")))
+    require({h.name for h in headers}=={h.name for h in public}|{"version.h"},"incomplete public headers")
+    for h in public:
+        require(digest(h)==digest(sdk/"include/winzero"/h.name),"stale installed header "+h.name)
+    metadata["headers"]={h.name:digest(h) for h in headers}
+    metadata["version_resources"]=1
+    metadata["build"]={"configuration":"Release","platform":"windows","runtime":"static"}
+    out.mkdir(parents=True,exist_ok=False)
+    stem=f"{version}-{arch}"
+    archive=out/f"WinZero-SDK-{stem}.zip"
+    with zipfile.ZipFile(archive,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+        for path in sorted(sdk.rglob("*")):
+            if not path.is_file():
+                continue
+            name=path.relative_to(sdk).as_posix()
+            require(not path.is_symlink() and path.suffix.lower() not in (".pdb",".log",".key",".pfx",".pyc",".obj"),
+                    f"unexpected SDK file {name}")
+            require(not private(path.read_bytes()),f"review local path or secret in {name}")
+            z.write(path,name)
+    metadata["files"][archive.name]=digest(archive)
+    for name in ("WinZeroMinimal","WinZeroShowcase","WinZeroShowcase-Setup","WinZeroHeadless"):
+        source=build/(name+".exe")
+        pe=audit(source)
+        require(pe["machine"]==arch,"architecture mismatch")
+        if name=="WinZeroMinimal":
+            require(pe["exe_bytes"]<=286720 and set(pe["imports"])<=
+                    {"kernel32.dll","user32.dll","gdi32.dll","dwmapi.dll"},"minimal budget")
+        if name=="WinZeroShowcase":
+            require(pe["exe_bytes"]<=532480,"showcase budget")
+        require(version.encode("utf-16-le") in source.read_bytes(),"missing version resource")
+        require(not private(source.read_bytes()),"review local path or secret in "+name)
+        filename = f"WinZeroShowcase-{stem}-Setup.exe" if name.endswith("-Setup") else f"{name}-{stem}.exe"
+        shutil.copyfile(source,out/filename)
+        metadata["files"][filename]=pe["sha256"]
+    (out/"manifest.json").write_text(json.dumps(metadata,indent=2)+"\n",encoding="utf-8")
+    lines=[f"{digest(path)}  {path.name}\n" for path in sorted(out.iterdir())]
+    (out/"SHA256SUMS").write_text("".join(lines),encoding="utf-8",newline="\n")
+    print("Prepared",version,arch,sha)
+
+
+if __name__=="__main__":
+    cli=argparse.ArgumentParser()
+    for arg in ("build","sdk","out"):
+        cli.add_argument(arg,type=Path)
+    cli.add_argument("--arch",choices=("x64","arm64"),default="x64")
+    cli.add_argument("--sha",required=True)
+    package(**vars(cli.parse_args()))

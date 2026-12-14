@@ -5,7 +5,10 @@
 #include "winzero/ui.h"
 
 #include <functional>
+#include <memory>
 #include <mutex>
+#include <deque>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -44,9 +47,36 @@ struct WindowOptions {
     int icon_resource_id = 1;
     // Non-empty enables single-instance mutex; second launch raises the existing window and exits.
     std::string single_instance_mutex;
+    bool accept_files = false;
+    bool system_theme = false;
+    bool start_hidden = false;
+    RECT saved_bounds{};
+    // Native accessibility and keyboard targets are created only after frame zero.
+    bool accessible_controls = true;
+    // Keep the native IME context on threads whose input languages can change at runtime.
+    bool native_ime = false;
 };
 
 // Base class for instant native Windows 11 apps following FastMD startup-engineering laws.
+// One mailbox per window generation. Producers may retain a weak Sender after close.
+class UiMailbox {
+public:
+    using Task = std::function<void()>;
+    using Sender = std::function<bool(Task, bool)>;
+    explicit UiMailbox(HWND target) : target_(target) {}
+    bool Post(Task fn, bool progress = false, uint64_t key = 0);
+    uint64_t SlowCallbacks() const { return slow_; }
+    void Drain();
+    size_t Close();
+private:
+    HWND target_;
+    std::mutex mutex_;
+    std::deque<Task> commands_;
+    std::vector<std::pair<uint64_t,Task>> progress_;
+    uint64_t slow_ = 0;
+    bool pending_ = false;
+};
+
 class AppWindow {
 public:
     AppWindow();
@@ -68,7 +98,14 @@ public:
     void ShowToast(const std::string& msg, double durationSec = 2.6);
 
     // Thread-safe: posts a callback onto the UI thread
-    void PostToUi(std::function<void()> fn);
+    bool PostToUi(std::function<void()> fn, bool progress = false);
+    UiMailbox::Sender GetUiSender() const;
+    bool PostProgress(uint64_t key, UiMailbox::Task task);
+    size_t CancelledCallbacks() const { return cancelled_; }
+    // Called on the UI thread after phase two has begun. Tasks must not wait on UI callbacks.
+    void StartWorker(std::function<void(std::stop_token)> task);
+    void MarkReady();
+    bool IsQuitRequested() const { return quitting_; }
 
     // Scroll state for single-pane scrolling (updated automatically by WM_MOUSEWHEEL)
     float ScrollY() const { return scroll_y_; }
@@ -85,6 +122,7 @@ public:
     NativeEditHost& Edits() { return edits_; }
     bool IsBenchMode() const { return bench_mode_; }
     bool IsAfterFirstFrame() const { return after_first_frame_done_; }
+    double FirstSubmitMs() const { return first_submit_ms_; }
     double BootStartSec() const { return boot_start_sec_; }
     HICON IconBig() const { return icon_big_; }
     HICON IconSmall() const { return icon_small_; }
@@ -97,6 +135,19 @@ protected:
     // Called once right after Frame 0 is presented (skipped in --bench mode).
     // Safe place for COM, WIC image loading, tray icons, timers, sockets, background threads.
     virtual void OnAfterFirstFrame() {}
+    // Called only during the hidden installation probe. Check dependencies and data
+    // without mutating state. Return false to keep the previous version active.
+    virtual bool OnInstallVerify() { return true; }
+    virtual bool OnBenchAction() { return false; }
+    virtual bool OnSecondInstance(const std::vector<std::string>& args) {
+        if (!args.empty() && args != std::vector<std::string>{"--show"}) return false;
+        ShowAndRaise();
+        return true;
+    }
+    virtual void OnCharacter(wchar_t) {}
+    virtual void OnPointer(UINT, float, float) {}
+    virtual void OnFiles(const std::vector<std::wstring>&) {}
+    virtual void OnFirstShow() {}
 
     virtual void OnResize(float widthDip, float heightDip) { (void)widthDip; (void)heightDip; }
     virtual void OnTimer(UINT_PTR timerId) { (void)timerId; }
@@ -125,6 +176,8 @@ private:
 
     Canvas canvas_;
     UiContext ui_;
+    Theme preferred_theme_;
+    bool high_contrast_{};
     NativeEditHost edits_;
     float dpi_scale_ = 1.0f;
     float scroll_y_ = 0.0f;
@@ -146,16 +199,40 @@ private:
     double toast_until_sec_ = 0.0;
     std::vector<std::string> cli_args_;
 
-    std::mutex post_mu_;
-    std::vector<std::function<void()>> post_queue_;
+    std::shared_ptr<UiMailbox> mailbox_;
+    std::vector<std::jthread> workers_;
+    size_t cancelled_ = 0;
+    std::string bench_id_, loaded_;
+    bool phase_bench_ = false;
+    bool presented_ = false;
+    bool in_get_message_ = false;
+    double first_submit_ms_ = 0;
+    bool failed_ = false;
+    bool first_show_ = false;
+    int64_t start_qpc_ = 0, frame_qpc_ = 0, ready_qpc_ = 0;
+    double present_utc_ = 0;
+    size_t content_pixels_ = 0;
+    struct Peer {
+        std::string id, label;
+        HWND hwnd{};
+        DWORD role{};
+        RECT rect{};
+    };
+    std::vector<Peer> peers_;
+    HWND focusing_control_{};
+    void SyncControls();
+    bool ControlCommand(HWND control, UINT notification);
+    static LRESULT CALLBACK ControlProc(HWND, UINT, WPARAM, LPARAM);
+    void Cleanup();
+    void RefreshIcons();
 
     void ApplyDwmChrome();
     void PaintNow();
-    void DrainPostQueue();
+
     void RunAfterFirstFrame();
     void ActivateTextServices();
     void ReleaseTextServices();
-    void ReportBenchAndExit();
+    bool ReportBench();
 
     static LRESULT CALLBACK WndProcStatic(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT WndProc(UINT msg, WPARAM wp, LPARAM lp);

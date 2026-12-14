@@ -1,265 +1,286 @@
 #include "winzero/updater.h"
-
-#include <shellapi.h>
+#include "json.h"
 #include <winhttp.h>
-
 #include <algorithm>
+#include <array>
 
 namespace wz {
-
 namespace {
+struct Internet {
+    HINTERNET handle;
+    ~Internet() { if (handle) WinHttpCloseHandle(handle); }
+};
 
-// Tiny zero-dependency JSON string field extractor (avoids pulling ~200 KB JSON parser into minimal apps)
-std::string JsonExtractString(const std::string& json, const std::string& key, size_t from = 0, size_t* endPos = nullptr) {
-    std::string needle = "\"" + key + "\"";
-    size_t k = json.find(needle, from);
-    if (k == std::string::npos) return {};
-    size_t colon = json.find(':', k + needle.size());
-    if (colon == std::string::npos) return {};
-    size_t q1 = json.find('"', colon + 1);
-    if (q1 == std::string::npos) return {};
-    std::string out;
-    size_t i = q1 + 1;
-    while (i < json.size()) {
-        char c = json[i++];
-        if (c == '\\' && i < json.size()) {
-            char e = json[i++];
-            if (e == 'n') out.push_back('\n');
-            else if (e == 'r') out.push_back('\r');
-            else if (e == 't') out.push_back('\t');
-            else out.push_back(e);
-        } else if (c == '"') {
-            if (endPos) *endPos = i;
-            return out;
-        } else {
-            out.push_back(c);
-        }
-    }
-    return {};
+bool SafeName(const std::string& s) {
+    return !s.empty() && s.size()<200 && s!="." && s!=".." &&
+        s.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._+") == s.npos;
 }
 
-}  // namespace
+bool Allowed(const std::string& url) {
+    if (!url.starts_with("https://") || url.find_first_of("\\#\r\n\t ") != url.npos ||
+        url.find('\0') != url.npos) return false;
+    auto host = url.substr(8,url.find('/',8)-8);
+    return host=="api.github.com" || host=="github.com" ||
+           host=="release-assets.githubusercontent.com" || host=="objects.githubusercontent.com";
+}
 
-bool WinHttpGet(const std::string& urlUtf8, std::vector<uint8_t>& outBody, DWORD& outStatus,
-                std::string& outErr, const std::string& userAgent, const std::string& extraHeaders,
-                const std::string& proxyUtf8, DWORD timeoutMs, size_t maxBytes) {
-    outStatus = 0;
-    outBody.clear();
-    outErr.clear();
-
-    std::wstring url = Utf8ToWide(urlUtf8);
-    URL_COMPONENTS uc{};
-    uc.dwStructSize = sizeof(uc);
-    wchar_t host[256]{}, path[2048]{};
-    uc.lpszHostName = host;
-    uc.dwHostNameLength = (DWORD)std::size(host) - 1;
-    uc.lpszUrlPath = path;
-    uc.dwUrlPathLength = (DWORD)std::size(path) - 1;
-    if (!WinHttpCrackUrl(url.c_str(), (DWORD)url.size(), 0, &uc)) {
-        outErr = "Invalid URL";
-        return false;
-    }
-
-    bool https = (uc.nScheme == INTERNET_SCHEME_HTTPS);
-    DWORD accessType = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
-    std::wstring proxyW;
-    if (!Trim(proxyUtf8).empty()) {
-        std::string p = Trim(proxyUtf8);
-        auto pos = p.find("://");
-        if (pos != std::string::npos) p = p.substr(pos + 3);
-        proxyW = Utf8ToWide(p);
-        accessType = WINHTTP_ACCESS_TYPE_NAMED_PROXY;
-    }
-
-    std::wstring uaW = Utf8ToWide(userAgent.empty() ? "WinZero/0.1" : userAgent);
-    HINTERNET hSess = WinHttpOpen(uaW.c_str(), accessType,
-                                  proxyW.empty() ? WINHTTP_NO_PROXY_NAME : proxyW.c_str(),
-                                  WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!hSess) {
-        outErr = "WinHttpOpen failed";
-        return false;
-    }
-    WinHttpSetTimeouts(hSess, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
-
-    bool ok = false;
-    HINTERNET hConn = WinHttpConnect(hSess, host, uc.nPort, 0);
-    if (hConn) {
-        DWORD flags = https ? WINHTTP_FLAG_SECURE : 0;
-        HINTERNET hReq = WinHttpOpenRequest(hConn, L"GET", path, nullptr, WINHTTP_NO_REFERER,
-                                            WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
-        if (hReq) {
-            DWORD redir = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-            WinHttpSetOption(hReq, WINHTTP_OPTION_REDIRECT_POLICY, &redir, sizeof(redir));
-            std::wstring hdrW = Utf8ToWide(extraHeaders);
-            LPCWSTR hdrPtr = hdrW.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : hdrW.c_str();
-            DWORD hdrLen = hdrW.empty() ? 0 : (DWORD)hdrW.size();
-
-            if (WinHttpSendRequest(hReq, hdrPtr, hdrLen, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-                WinHttpReceiveResponse(hReq, nullptr)) {
-                DWORD sz = sizeof(outStatus);
-                WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                    WINHTTP_HEADER_NAME_BY_INDEX, &outStatus, &sz, WINHTTP_NO_HEADER_INDEX);
-                for (;;) {
-                    DWORD avail = 0;
-                    if (!WinHttpQueryDataAvailable(hReq, &avail) || avail == 0) {
-                        ok = true;
-                        break;
-                    }
-                    if (outBody.size() + avail > maxBytes) {
-                        outErr = "Response exceeded size limit";
-                        break;
-                    }
-                    size_t at = outBody.size();
-                    outBody.resize(at + avail);
-                    DWORD got = 0;
-                    if (!WinHttpReadData(hReq, outBody.data() + at, avail, &got)) {
-                        outErr = "Failed to read HTTP response";
-                        break;
-                    }
-                    outBody.resize(at + got);
-                }
-            } else {
-                outErr = "WinHTTP error (" + std::to_string(GetLastError()) + ")";
-            }
-            WinHttpCloseHandle(hReq);
+using Sink = std::function<bool(const uint8_t*,size_t)>;
+bool Fetch(std::string url, DWORD& status, std::string& error, const std::string& agent,
+           const std::string& extra, const std::string& proxy, DWORD timeout, size_t limit,
+           const Transfer& transfer, const Sink& sink, bool github) {
+    error.clear();
+    status = 0;
+    auto fail = [&](const char* reason) { error = reason; return false; };
+    if (!timeout || timeout>INT_MAX || transfer.cancel.stop_requested()) return fail("Cancelled or invalid timeout");
+    auto user = Utf8ToWide(agent), proxyW = Utf8ToWide(proxy);
+    Internet session{WinHttpOpen(user.c_str(),proxyW.empty() ? WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY :
+        WINHTTP_ACCESS_TYPE_NAMED_PROXY,proxyW.empty() ? nullptr : proxyW.c_str(),nullptr,0)};
+    if (!session.handle || !WinHttpSetTimeouts(session.handle,timeout,timeout,timeout,timeout))
+        return fail("WinHTTP session failed");
+    auto deadline = GetTickCount64()+timeout;
+    for (int hop=0; hop<=5; ++hop) {
+        if (transfer.cancel.stop_requested() || GetTickCount64()>deadline) return fail("Cancelled or timed out");
+        if ((github && !Allowed(url)) || url.find('\0') != url.npos) return fail("Unexpected download host");
+        auto wide = Utf8ToWide(url);
+        URL_COMPONENTS uc{};
+        uc.dwStructSize = sizeof(uc);
+        uc.dwHostNameLength = uc.dwUrlPathLength = uc.dwExtraInfoLength = DWORD(-1);
+        if (!WinHttpCrackUrl(wide.c_str(),(DWORD)wide.size(),0,&uc) || uc.nScheme!=INTERNET_SCHEME_HTTPS)
+            return fail("Invalid HTTPS URL");
+        auto host = std::wstring(uc.lpszHostName,uc.dwHostNameLength);
+        auto path = std::wstring(uc.lpszUrlPath,uc.dwUrlPathLength);
+        if (uc.dwExtraInfoLength) path.append(uc.lpszExtraInfo,uc.dwExtraInfoLength);
+        Internet connection{WinHttpConnect(session.handle,host.c_str(),uc.nPort,0)};
+        if (!connection.handle) return fail("Connect failed");
+        Internet req{WinHttpOpenRequest(connection.handle,L"GET",path.c_str(),nullptr,nullptr,nullptr,WINHTTP_FLAG_SECURE)};
+        DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        DWORD size = sizeof(policy);
+        if (!req.handle || !WinHttpSetOption(req.handle,WINHTTP_OPTION_REDIRECT_POLICY,&policy,size) ||
+            !WinHttpQueryOption(req.handle,WINHTTP_OPTION_REDIRECT_POLICY,&policy,&size) ||
+            policy!=WINHTTP_OPTION_REDIRECT_POLICY_NEVER) return fail("Redirect policy unavailable");
+        auto headers = hop ? std::wstring{} : Utf8ToWide(extra);
+        if (!WinHttpSendRequest(req.handle,headers.empty()?nullptr:headers.c_str(),(DWORD)headers.size(),
+                                nullptr,0,0,0) || !WinHttpReceiveResponse(req.handle,nullptr))
+            return fail("Request failed");
+        auto numeric = [&](DWORD field, DWORD& value) {
+            DWORD cb = sizeof(value);
+            return WinHttpQueryHeaders(req.handle,field | WINHTTP_QUERY_FLAG_NUMBER,nullptr,&value,&cb,nullptr);
+        };
+        if (!numeric(WINHTTP_QUERY_STATUS_CODE,status)) return fail("Missing HTTP status");
+        if (status==301 || status==302 || status==303 || status==307 || status==308) {
+            wchar_t next[8192]{};
+            DWORD cb = sizeof(next);
+            if (!github || !WinHttpQueryHeaders(req.handle,WINHTTP_QUERY_LOCATION,nullptr,next,&cb,nullptr))
+                return fail("Unexpected redirect");
+            url = WideToUtf8(next);
+            continue;
         }
-        WinHttpCloseHandle(hConn);
+        if (status!=200) return fail("HTTP status is not 200");
+        DWORD length = 0;
+        bool known = numeric(WINHTTP_QUERY_CONTENT_LENGTH,length)!=FALSE;
+        if ((!known && GetLastError()!=ERROR_WINHTTP_HEADER_NOT_FOUND) || length>limit)
+            return fail("Invalid content length");
+        std::array<uint8_t,32768> chunk;
+        size_t total = 0;
+        for (;;) {
+            if (transfer.cancel.stop_requested() || GetTickCount64()>deadline) return fail("Cancelled or timed out");
+            DWORD n = 0;
+            if (!WinHttpReadData(req.handle,chunk.data(),(DWORD)chunk.size(),&n)) return fail("Incomplete response");
+            if (!n) break;
+            if (n>limit-total || !sink(chunk.data(),n)) return fail("Body limit or write failure");
+            total += n;
+            if (transfer.progress) transfer.progress(total,length);
+        }
+        if (known && total!=length) return fail("Content length mismatch");
+        return true;
     }
-    WinHttpCloseHandle(hSess);
+    return fail("Too many redirects");
+}
+
+bool ReadText(const std::string& url, const std::string& agent, std::string& text, std::string& error,
+              const Transfer& transfer, size_t limit,DWORD* response=nullptr) {
+    DWORD status{};
+    const bool ok=Fetch(url,status,error,agent,"Accept: application/vnd.github+json\r\n","",9000,limit,transfer,
+        [&](const uint8_t* p,size_t n) { text.append((const char*)p,n); return true; },true);
+    if (response) *response=status;
     return ok;
 }
 
-ReleaseInfo CheckGitHubRelease(const std::string& githubRepo, const std::string& currentVersion,
-                               const std::string& assetKeyword, const std::string& userAgent) {
-    ReleaseInfo info;
-    info.checked = true;
-    info.current_version = currentVersion;
-    info.latest_version = currentVersion;
-    info.release_url = "https://github.com/" + githubRepo + "/releases";
-
-    std::string apiUrl = "https://api.github.com/repos/" + githubRepo + "/releases/latest";
-    DWORD status = 0;
-    std::vector<uint8_t> body;
-    std::string err;
-    if (!WinHttpGet(apiUrl, body, status, err, userAgent, "Accept: application/vnd.github+json\r\n", "", 9000, 2u << 20)) {
-        info.error = "Update check failed: " + err;
-        return info;
+void Consider(const detail::Json& json, const ReleasePolicy& policy, ReleaseInfo& result) {
+    using Error = std::invalid_argument;
+    if (json.kind!='{') throw Error("Expected release");
+    auto flag = [&](const char* name) {
+        auto field = json.Find(name);
+        if (!field || (field->kind!='f' && field->kind!='t')) throw Error("Missing release flag");
+        return field->kind=='t';
+    };
+    if (flag("draft")) return;
+    auto tag = json.Require("tag_name",'"').value;
+    auto version = tag.starts_with('v') ? tag.substr(1) : tag;
+    auto newer = CompareSemver(version,policy.current);
+    if (!newer) throw Error("Invalid SemVer");
+    bool pre = version.substr(0,version.find('+')).find('-') != version.npos;
+    if (flag("prerelease") != pre) throw Error("Inconsistent channel");
+    if (pre && policy.channel==Channel::Stable) return;
+    if (result.available && !IsNewerSemver(version,result.latest_version)) return;
+    auto repo = "https://github.com/"+policy.repo+"/releases/";
+    result.latest_version = version;
+    result.release_url = repo+"tag/"+tag;
+    result.available = *newer>0;
+    if (!result.available) return;
+    result.notes.clear();
+    if (auto body = json.Find("body"); body && body->kind=='"') result.notes = TruncateUtf8(body->value,1200);
+    result.asset_name = policy.product+"-"+version+"-"+policy.arch+"-Setup.exe";
+    result.download_url.clear();
+    result.sha256_url.clear();
+    auto assets = json.Find("assets");
+    if (!assets || assets->kind!='[') throw Error("Missing assets");
+    for (auto& asset : assets->children) {
+        auto name = asset.Require("name",'"').value;
+        if (name!=result.asset_name && name!=result.asset_name+".sha256" && name!="SHA256SUMS") continue;
+        auto& url = name==result.asset_name ? result.download_url : result.sha256_url;
+        if (!url.empty()) throw Error("Ambiguous release assets");
+        url = asset.Require("browser_download_url",'"').value;
+        if (url!=repo+"download/"+tag+"/"+name || !Allowed(url)) throw Error("Unexpected asset URL");
     }
-    if (status == 404) {
-        info.error = "No releases published yet.";
-        return info;
-    }
-    if (status != 200) {
-        info.error = "GitHub returned HTTP " + std::to_string(status);
-        return info;
-    }
-
-    std::string json((const char*)body.data(), body.size());
-    std::string tag = Trim(JsonExtractString(json, "tag_name"));
-    if (!tag.empty() && (tag[0] == 'v' || tag[0] == 'V')) tag.erase(0, 1);
-    if (!tag.empty()) info.latest_version = tag;
-    info.available = IsNewerSemver(info.latest_version, currentVersion);
-
-    std::string htmlUrl = JsonExtractString(json, "html_url");
-    if (!htmlUrl.empty()) info.release_url = htmlUrl;
-    info.notes = TruncateUtf8(Trim(JsonExtractString(json, "body")), 1200);
-
-    std::string kw = ToLowerAscii(assetKeyword);
-    for (size_t pos = 0;;) {
-        size_t end = 0;
-        std::string dl = JsonExtractString(json, "browser_download_url", pos, &end);
-        if (dl.empty()) break;
-        pos = end;
-        std::string low = ToLowerAscii(dl);
-        bool matches = kw.empty() || low.find(kw) != std::string::npos;
-        if (matches && low.size() > 4 && low.compare(low.size() - 4, 4, ".exe") == 0 && info.download_url.empty()) {
-            info.download_url = dl;
-            auto slash = dl.find_last_of('/');
-            info.asset_name = (slash != std::string::npos) ? dl.substr(slash + 1) : "Setup.exe";
-        } else if (matches && low.size() > 7 && low.compare(low.size() - 7, 7, ".sha256") == 0 && info.sha256_url.empty()) {
-            info.sha256_url = dl;
-        }
-    }
-    return info;
+    // Releases without a matching installer can still be announced for manual review.
+    if (result.sha256_url.empty()) result.download_url.clear();
 }
+}  // namespace
 
-bool DownloadAndVerifyInstaller(const ReleaseInfo& info, const std::wstring& tempSubdir,
-                                bool requireSha256, std::filesystem::path& outInstallerPath,
-                                std::string& outErr, const std::string& userAgent) {
-    if (info.download_url.rfind("https://github.com/", 0) != 0) {
-        outErr = "Untrusted installer URL (expected https://github.com/...)";
-        return false;
-    }
-    if (requireSha256 && info.sha256_url.empty()) {
-        outErr = "Release has no .sha256 checksum asset";
-        return false;
-    }
-
-    DWORD status = 0;
-    std::vector<uint8_t> exeData;
-    if (!WinHttpGet(info.download_url, exeData, status, outErr, userAgent, "", "", 180000, 160u << 20) ||
-        status != 200 || exeData.size() < 4096) {
-        if (outErr.empty()) outErr = "Installer download failed (HTTP " + std::to_string(status) + ")";
-        return false;
-    }
-
-    if (!info.sha256_url.empty()) {
-        DWORD shaStatus = 0;
-        std::vector<uint8_t> shaBytes;
-        std::string shaErr;
-        if (!WinHttpGet(info.sha256_url, shaBytes, shaStatus, shaErr, userAgent, "", "", 15000, 8192) ||
-            shaStatus != 200) {
-            outErr = "Failed to download .sha256 checksum";
-            return false;
-        }
-        std::string text = ToLowerAscii(Trim(std::string((const char*)shaBytes.data(), shaBytes.size())));
-        std::string expected = text.size() >= 64 ? text.substr(0, 64) : "";
-        std::string actual = Sha256Hex(exeData.data(), exeData.size());
-        if (expected.empty() || actual != expected) {
-            outErr = "SHA-256 verification failed";
-            return false;
-        }
-    }
-
-    wchar_t tmpDir[MAX_PATH]{};
-    GetTempPathW(MAX_PATH, tmpDir);
-    std::filesystem::path dir = std::filesystem::path(tmpDir) / tempSubdir;
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-
-    std::string safe = info.asset_name.empty() ? "Setup.exe" : info.asset_name;
-    for (char& c : safe) {
-        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-                  c == '.' || c == '_' || c == '-';
-        if (!ok) c = '_';
-    }
-    auto target = dir / Utf8ToWide(safe);
-    std::filesystem::remove(target, ec);
-    if (!WriteFileBytes(target, exeData.data(), exeData.size())) {
-        outErr = "Failed to save installer to temp directory";
-        return false;
-    }
-    outInstallerPath = target;
+bool WinHttpGet(const std::string& url, std::vector<uint8_t>& body, DWORD& status, std::string& error,
+                const std::string& agent, const std::string& headers, const std::string& proxy,
+                DWORD timeout, size_t limit) {
+    std::vector<uint8_t> bytes;
+    if (!Fetch(url,status,error,agent,headers,proxy,timeout,limit,{},
+        [&](const uint8_t* p,size_t n) { bytes.insert(bytes.end(),p,p+n); return true; },false)) return false;
+    body.swap(bytes);
     return true;
 }
 
-bool LaunchInstaller(const std::filesystem::path& installerPath, const std::wstring& args, std::string& outErr) {
-    std::wstring file = installerPath.wstring();
-    SHELLEXECUTEINFOW sei{};
-    sei.cbSize = sizeof(sei);
-    sei.fMask = SEE_MASK_NOASYNC;
-    sei.lpVerb = L"open";
-    sei.lpFile = file.c_str();
-    sei.lpParameters = args.empty() ? nullptr : args.c_str();
-    sei.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&sei)) {
-        DWORD code = GetLastError();
-        outErr = (code == ERROR_CANCELLED)
-                     ? "Installer launch cancelled by user"
-                     : ("Failed to launch installer (code " + std::to_string(code) + ")");
-        return false;
+ReleaseInfo SelectRelease(const std::string& json, const ReleasePolicy& policy) {
+    ReleaseInfo result;
+    result.checked = true;
+    result.current_version = result.latest_version = policy.current;
+    try {
+        auto slash = policy.repo.find('/');
+        if (slash==policy.repo.npos || !SafeName(policy.repo.substr(0,slash)) ||
+            !SafeName(policy.repo.substr(slash+1)) || !SafeName(policy.product) ||
+            (policy.arch!="x64" && policy.arch!="arm64") || !CompareSemver(policy.current,policy.current))
+            throw std::invalid_argument("Invalid release policy");
+        auto root = detail::Reader(json).Read();
+        if (root.kind=='[') for (auto& item : root.children) Consider(item,policy,result);
+        else Consider(root,policy,result);
+    } catch (const std::invalid_argument& error) {
+        result.available = false;
+        result.download_url.clear();
+        result.sha256_url.clear();
+        result.error = error.what();
     }
-    return true;
+    return result;
 }
 
+ReleaseInfo CheckReleases(const ReleasePolicy& policy, const Transfer& transfer, const std::string& agent) {
+    auto best = SelectRelease("[]",policy);
+    if (!best.error.empty()) return best;
+    bool latest = policy.channel == Channel::Stable;
+    for (int page=1; page<=20; ++page) {
+        std::string json,error;
+        auto url = "https://api.github.com/repos/"+policy.repo+"/releases"+
+                    (latest ? "/latest" : "?per_page=50&page="+std::to_string(page));
+        DWORD response{};
+        if (!ReadText(url,agent,json,error,transfer,4u<<20,&response)) {
+            // A repo before its first stable release also returns 404 for /latest.
+            // Verify that its release list really exists before declaring no update.
+            if (latest && response==404) {
+                latest=false;
+                page=0;
+                continue;
+            }
+            best.error = error;
+            break;
+        }
+        auto candidate = SelectRelease(json,policy);
+        if (!candidate.error.empty()) return candidate;
+        if (candidate.available && IsNewerSemver(candidate.latest_version,best.latest_version)) best = candidate;
+        if (latest) return best;
+        auto list=detail::Reader(json).Read();
+        if (list.kind!='[') { best.error="Expected release list"; break; }
+        if (list.children.size()<50) return best;
+    }
+    best.available = false;
+    if (best.error.empty()) best.error = "Release pagination limit";
+    return best;
+}
+
+ReleaseInfo CheckGitHubRelease(const std::string& repo, const std::string& version,
+                               const std::string& keyword, const std::string& agent) {
+    std::string product = keyword=="setup" ? repo.substr(repo.find('/')+1) : keyword;
+    return CheckReleases({repo,product,version},{},agent);
+}
+
+bool MatchChecksum(const std::string& text, const std::string& name, const std::string& hash) {
+    if (hash.size()!=64 || hash.find_first_not_of("0123456789abcdef")!=hash.npos || !SafeName(name)) return false;
+    bool found = false;
+    for (size_t pos=0; pos<text.size();) {
+        auto end = text.find('\n',pos);
+        auto line = text.substr(pos,end-pos);
+        if (line.ends_with('\r')) line.pop_back();
+        pos = end==text.npos ? text.size() : end+1;
+        if (line.empty()) continue;
+        if (line.size()<67 || line[64]!=' ' || (line[65]!=' ' && line[65]!='*')) return false;
+        if (line.substr(66)!=name) continue;
+        if (found || ToLowerAscii(line.substr(0,64))!=hash) return false;
+        found = true;
+    }
+    return found;
+}
+
+bool DownloadAndVerifyInstaller(const ReleaseInfo& info, const std::wstring& subdir, bool,
+        std::filesystem::path& output, std::string& error, const std::string& agent, const Transfer& transfer) {
+    output.clear();
+    if (!info.available || !info.error.empty() || !IsNewerSemver(info.latest_version,info.current_version) ||
+        !SafeName(info.asset_name) || !SafeName(WideToUtf8(subdir)) || !Allowed(info.download_url) ||
+        !Allowed(info.sha256_url) || !info.download_url.ends_with("/"+info.asset_name)) {
+        error = "Missing verified release pair";
+        return false;
+    }
+    std::string manifest;
+    if (!ReadText(info.sha256_url,agent,manifest,error,transfer,65536)) return false;
+    wchar_t tmp[32768]{};
+    auto n = GetTempPathW((DWORD)std::size(tmp),tmp);
+    auto dir = std::filesystem::path(tmp) / (subdir+L"-"+std::to_wstring(GetCurrentProcessId())+
+                                            L"-"+std::to_wstring(GetTickCount64()));
+    if (!n || n>=std::size(tmp) || !CreateDirectoryW(dir.c_str(),nullptr)) {
+        error = "Cannot create download directory";
+        return false;
+    }
+    auto file = dir / Utf8ToWide(info.asset_name);
+    HANDLE handle = CreateFileW(file.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    DWORD status{};
+    bool ok = handle != INVALID_HANDLE_VALUE;
+    if (ok) {
+        ok = Fetch(info.download_url,status,error,agent,"","",120000,160u<<20,transfer,
+            [&](const uint8_t* p,size_t count) {
+                DWORD written{};
+                return WriteFile(handle,p,(DWORD)count,&written,nullptr) && written==count;
+            },true);
+        if (!CloseHandle(handle)) ok = false;
+        std::vector<uint8_t> bytes;
+        if (ok && ReadFileBytes(file,bytes) && bytes.size()>=4096 &&
+            MatchChecksum(manifest,info.asset_name,Sha256Hex(bytes.data(),bytes.size()))) {
+            output = file;
+            return true;
+        }
+        DeleteFileW(file.c_str());
+    }
+    RemoveDirectoryW(dir.c_str());
+    if (error.empty()) error = "Write or checksum verification failed";
+    return false;
+}
+
+bool LaunchInstaller(const std::filesystem::path&, const std::wstring&, std::string& error) {
+    error = "Automatic launch disabled. Review the release and install it manually.";
+    return false;
+}
 }  // namespace wz

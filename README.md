@@ -1,135 +1,68 @@
-<div align="center">
-  <h1>WinZero</h1>
-  <p>
-    <strong>English</strong> &nbsp;|&nbsp;
-    <a href="README.ru.md">Русский</a>
-  </p>
-  <p>
-    <strong>Instant Native Windows 11 C++20 App Kit</strong><br/>
-    ~40 ms cold launch · ~312 KB standalone <code>.exe</code> · 0% GPU · Zero WebView2 / Electron / VC++ Redist
-  </p>
-  <p>
-    <img src="https://img.shields.io/badge/C%2B%2B20-Win32%20%2B%20DirectWrite-1b263b?style=for-the-badge" alt="C++20 Win32" />
-    <img src="https://img.shields.io/badge/Launch-~40%20ms-10b981?style=for-the-badge" alt="40ms launch" />
-    <img src="https://img.shields.io/badge/Minimal%20EXE-312%20KB-38bdf8?style=for-the-badge" alt="312 KB EXE" />
-    <img src="https://img.shields.io/badge/License-MIT-6366f1?style=for-the-badge" alt="MIT License" />
-  </p>
-</div>
+# WinZero
 
----
+[Русский](README.ru.md) · [Windows CI](https://github.com/beanbo/WinZero/actions/workflows/test.yml) · [API](docs/api.md) · [Migration](docs/migration.md)
 
-**WinZero** distills the Windows startup-engineering architecture proven in **[FastMD](https://github.com/beanbo/FastMD)** and **[DotaHelper](https://github.com/beanbo/DotaHelper)** into a clean, reusable C++20 micro-kit, CMake toolchain, opt-in module library, benchmark harness, and AI-agent playbook.
+WinZero is a C++20 kit for Windows 11. Desktop renders its first frame into a CPU bitmap with DirectWrite and GDI. A console application can use the same files, timers and task interfaces without linking the window library. The SDL3 renderer is an opt-in preview.
 
-Instead of shipping a 100 MB Chromium runtime or paying a 200 ms D3D11/WinUI GPU init penalty before the first frame, WinZero gives you raw Win32 speed with modern Windows 11 polish out of the box.
+**1.0.0-rc.3 is a release candidate for testing.** The supported test target is Windows 11 x64 with Visual Studio 2022 and the Desktop development with C++ workload. Install the CMake tools and Ninja, PowerShell 7 and Python 3.10 or later. The optional screenshot test uses Pillow. The basic Windows build has no package downloads.
 
-## Measured Numbers
+## Create and build an application
 
-Measured on Windows 11 (Ryzen 9 7950X, Defender RTP enabled) via `python bench\bench.py run ... --runs 10` (`CreateProcessW` → first composed frame after `DwmFlush`):
-
-| Target | Size on disk | Wall-clock median | In-process (`wWinMain` → `DwmFlush`) | Peak RAM | Eager DLL imports |
-|---|---:|---:|---:|---:|---|
-| **`WinZeroMinimal.exe`** (`core` only) | **312.5 KB** | **39.8 ms** | **14.8 ms** | **3.5 MB** | `USER32`, `GDI32`, `dwmapi`, `KERNEL32` |
-| **`WinZeroShowcase.exe`** (all 5 modules) | **514.0 KB** | **41.7 ms** | **15.3 ms** | **4.5 MB** | + `ADVAPI32` (everything else `/DELAYLOAD`) |
-| **`WinZeroShowcase-Setup.exe`** (installer) | **653.0 KB** | — | — | — | Self-extracting zero-admin per-user setup |
-
-## Why WinZero Is Instant
-
-Every default in `cmake/WinZeroApp.cmake` and `wz::AppWindow` enforces the measured FastMD startup laws:
-
-1. **CPU-rendered Frame 0 (`DirectWrite -> GDI 32-bpp DIB`)** — zero Direct2D, zero Direct3D, zero GPU context before Frame 0 (saves ~150–250 ms of GPU driver init).
-2. **Hot (`/O2`) vs Cold (`/O1`) + Lazy DLL split** — Windows Defender taxes `CreateProcessW` by ~1.2–1.9 ms per MB of `.exe`. `winzero_add_app()` compiles cold code at `/O1` with `/LTCG /OPT:REF /OPT:ICF`, static CRT `/MT`, and `winzero_add_lazy_dll()` keeps heavy subsystems out of the `.exe`.
-3. **Strict two-phase lifecycle** — `ImmDisableIME(0)` skips 12–35 ms of TSF/IME activation before Frame 0; `DWMWA_TRANSITIONS_FORCEDISABLED` removes the 40–80 ms fade; `OnAfterFirstFrame()` initializes STA COM, activates `ITfThreadMgr` (restoring `Ctrl+Shift` / `Alt+Shift` language switching in text fields!), and launches workers/tray/sockets only after Frame 0 is on screen.
-4. **Automatic `/DELAYLOAD`** — `dwrite`, `ole32`, `shell32`, `imm32`, `uxtheme`, `bcrypt`, `windowscodecs`, `winhttp`, `ws2_32`, `iphlpapi`, `oleaut32` are never loaded eagerly at process creation.
-5. **Built-in `--bench` speed guard** — every WinZero binary automatically supports `--bench --bench-out=<json>` and reports honest post-`DwmFlush` latency.
-
-## Architecture & Opt-In Modules
-
-Unused modules cost **0 bytes** in your executable.
-
-| Target / Module | Header | Capabilities |
-|---|---|---|
-| `winzero::core` *(always linked)* | `winzero/winzero.h` | `wz::AppWindow` (2-phase boot, PerMonitorV2 DPI, Mica, dark/light titlebar, single-instance, `PostToUi`, `--bench`), `wz::Canvas` (DWrite ClearType + CJK locale, SDF AA shapes, clip stack, BGRA image & QR blitting), `wz::UiContext` (cards, buttons, tabs, toggles, pills, progress bars, toasts, tooltips), `wz::NativeEditHost`, `wz::Platform` (UTF-8, QPC, atomic I/O, CNG SHA-256/SHA-1, clipboard) |
-| `winzero::tray` | `winzero/tray.h` | `wz::TrayIcon` (`NOTIFYICONDATAW`, popup menus, balloons), `wz::ParseHotkey` & `wz::GlobalHotkey` |
-| `winzero::images` | `winzero/images.h` | Delay-loaded WIC PNG/JPEG/WebP decode & JPEG encode + CPU area-box/bilinear `ResizeBgra` |
-| `winzero::settings` | `winzero/settings.h` | Zero-dep atomic UTF-8 INI store (`%LOCALAPPDATA%\<App>`), HKCU registry helpers, Windows Autostart, live CPU/RAM/uptime `GetResourceStats` |
-| `winzero::updater` | `winzero/updater.h` | Zero-OpenSSL WinHTTP GitHub Releases checker + `bcrypt` SHA-256 verification + silent installer launch |
-| `winzero::net_lan` | `winzero/net_lan.h` | Zero-dep WinSock2 HTTP/1.1 + RFC 6455 WebSocket server, LAN IPv4 discovery (filters VPN/Tailscale/WSL/Docker), Windows Firewall COM check + UAC `netsh` opener, native QR matrix/SVG (`qrcodegen`) |
-| `modules/installer/` | `winzero_add_setup()` / `AppSetup.iss.in` | Zero-admin per-user self-extracting C++ `Setup.exe` (no MSIX virtualization) + Inno Setup 6 template |
-
-## Quick Start
-
-### 1. Build WinZero & Showcase
-
-Requires Visual Studio 2022+ with the **Desktop development with C++** workload (includes CMake & Ninja).
+From a checkout, in PowerShell, choose a new directory.
 
 ```powershell
-pwsh -NoProfile -File build.ps1 -Config Release
-python bench\bench.py run build\Release\WinZeroMinimal.exe build\Release\WinZeroShowcase.exe --runs 10
+./scripts/new-app.ps1 -Name Reader -Dest ../Reader -Profile Desktop -Modules tray,settings
+../Reader/build.ps1 -Config Release -Setup
+python bench/bench.py run ../Reader/build/Release/Reader.exe --runs 10 --phase2
 ```
 
-### 2. Scaffold a New App in One Command
+The generated project includes its own Visual Studio bootstrap. The ignored `.winzero-local` file points to this checkout. Pass `-WinZeroDir` to override it. Use `-Profile Headless` for a console application. For `-Profile Realtime`, supply an installed SDL3 CMake package, the Windows SDK DXC compiler and Python. See [recipes](docs/recipes.md) for all dependency modes.
+
+## Build and verify this checkout
 
 ```powershell
-pwsh -NoProfile -File scripts\new-app.ps1 -Name MyTool -Dest C:\Main\Projects\MyTool -Modules tray,settings
-pwsh -NoProfile -File C:\Main\Projects\MyTool\build.ps1 -Config Release
+./build.ps1 -Config Release
+./tools/msvc.cmd python tests/verify.py build/Release --config Release
+./build.ps1 -Config Debug
+./tools/msvc.cmd python tests/verify.py build/Debug --config Debug
+./tools/msvc.cmd cmake --install build/Release --prefix build/sdk
 ```
 
-### 3. Minimal Application (~45 lines)
+Use an interactive Windows session for GUI tests. CTest validates each required group, including negative benchmark controls, shutdown under load, byte-level rendering and embedded setup content. Per-user installation tests run separately on a disposable VM. See [release checks](docs/release.md).
+
+## Use the installed SDK
+
+```cmake
+cmake_minimum_required(VERSION 3.25)
+project(Reader VERSION 0.1.0 LANGUAGES CXX RC)
+find_package(WinZero CONFIG REQUIRED COMPONENTS core settings)
+winzero_add_app(Reader VERSION "0.1.0" HOT_SOURCES main.cpp MODULES settings)
+```
 
 ```cpp
-#include "winzero/winzero.h"
+#include <winzero/winzero.h>
 
-class MyTool final : public wz::AppWindow {
-protected:
-    void OnAfterFirstFrame() override {
-        // Safe for COM, timers, tray, WIC images, sockets, background threads
-    }
-
+class Reader final : public wz::AppWindow {
     void OnPaint(wz::Canvas& c, wz::UiContext& ui) override {
-        const auto& t = ui.GetTheme();
-        ui.Card(c, 24.0f, 24.0f, c.WidthDip() - 48.0f, 150.0f);
-        c.DrawTextUtf8("Hello from WinZero!", 44.0f, 44.0f, 400.0f, 28.0f, 18.0f, t.text, true);
-        ui.Button(c, "btn_ping", "Toggle Theme", 44.0f, 92.0f, 140.0f, 34.0f,
-                  [this]() { SetTheme(GetTheme().is_dark ? wz::Theme::Light() : wz::Theme::Dark()); },
-                  wz::ButtonStyle::Primary);
+        c.DrawTextUtf8("Ready", 24, 24, 240, 36, 20, ui.GetTheme().text);
     }
+    void OnAfterFirstFrame() override { MarkReady(); }
 };
-
-int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
-    wz::WindowOptions opts;
-    opts.title = "MyTool";
-    opts.class_name = "MyTool.Main";
-    MyTool app;
-    return app.Run(hInst, opts);
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+    Reader app;
+    return app.Run(instance, {});
 }
 ```
 
-### 4. Using WinZero from CMake (`FetchContent` or local checkout)
+Set `CMAKE_PREFIX_PATH` to the unpacked SDK directory. The regular frame benchmark works on this example. The phase-two benchmark also requires an application-specific `OnBenchAction`.
 
-```cmake
-include(FetchContent)
-FetchContent_Declare(
-    winzero
-    GIT_REPOSITORY https://github.com/beanbo/WinZero.git
-    GIT_TAG main
-    GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(winzero)
-winzero_init_toolchain()
+## Measurement and distribution
 
-winzero_add_app(MyTool
-    NAME "MyTool"
-    VERSION 0.1.0
-    HOT_SOURCES  src/main.cpp
-    COLD_SOURCES src/settings_panel.cpp
-    MODULES      tray settings updater
-)
-```
+| x64 Release file | Candidate, bytes | Maximum, bytes |
+|---|---:|---:|
+| Minimal | 284,160 | 286,720 |
+| Showcase with all five modules | 515,584 | 532,480 |
 
-## Working with AI Coding Agents
+For the unsigned 1.0.0-rc.3 kit, warm Minimal startup on the reference PC must meet both medians of **60 ms from launch** and **30 ms from entry into `Run`**. Both clocks stop after the first visible frame and `DwmFlush`. The 45 ms / 16 ms optimization targets and relative regression checks remain in place. Use the [benchmark protocol](bench/README.md) and report VM and physical results separately. On the physical reference PC, four RC3 series of 30 warm starts gave medians of **51.86–52.42 ms** from launch and **25.62–26.30 ms** inside the process. See the [RC3 acceptance report](docs/acceptance-1.0.0-rc.3.ru.md) and [machine-readable baseline](bench/baseline-v1.0.json) for p95 variability, the exact build and open release checks. ARM64 has compile-only evidence.
 
-Read [AGENT_GUIDE.md](AGENT_GUIDE.md) for the strict startup-engineering rules, module cheat sheet, and verification gate used when prompting an agent to build a new Windows app on WinZero.
-
-## License
-
-MIT — see [LICENSE](LICENSE). Includes Project Nayuki's MIT-licensed `qrcodegen` inside `third_party/qrcodegen` (compiled only when `winzero::net_lan` is linked).
+Showcase starts its companion server on loopback. LAN sharing requires an explicit action. Updates are manual. A release notification cannot execute a downloaded file. Read the [limitations](docs/limits.md) before installing.

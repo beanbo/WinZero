@@ -1,4 +1,5 @@
 #include "winzero/ui.h"
+#include <commctrl.h>
 
 #include <algorithm>
 #include <cmath>
@@ -51,15 +52,53 @@ Theme Theme::Light() {
     return t;
 }
 
+Theme Theme::HighContrast() {
+    auto color=[](int slot) {
+        auto value=GetSysColor(slot);
+        return (GetRValue(value)<<16)|(GetGValue(value)<<8)|GetBValue(value);
+    };
+    Theme p;
+    p.bg=p.surface=p.surface2=p.surface_hover=p.accent_bg=p.success_bg=p.danger_bg=color(COLOR_WINDOW);
+    p.text=p.text2=p.muted=p.border=p.success=p.danger=p.warning=color(COLOR_WINDOWTEXT);
+    p.accent=color(COLOR_HIGHLIGHT);
+    p.accent_text=color(COLOR_HIGHLIGHTTEXT);
+    p.is_dark=GetGValue(GetSysColor(COLOR_WINDOW))<128;
+    return p;
+}
+
 void UiContext::BeginFrame(float widthDip, float heightDip) {
     hits_.clear();
     width_dip_ = widthDip;
     height_dip_ = heightDip;
 }
 
+void UiContext::BeginPartialFrame(const std::vector<RECT>& dirty,int movedPx,float scale) {
+    if (!(scale>0)) { hits_.clear(); return; }
+    for (auto& h : hits_) {
+        h.t+=movedPx/scale;
+        h.b+=movedPx/scale;
+    }
+    std::erase_if(hits_,[&](const HitRegion& h) {
+        if (h.b<=0 || h.t>=height_dip_) return true;
+        return std::any_of(dirty.begin(),dirty.end(),[&](const RECT& r) {
+            return h.b*scale>r.top && h.t*scale<r.bottom && h.r*scale>r.left && h.l*scale<r.right;
+        });
+    });
+}
+
 void UiContext::AddHit(float l, float t, float r, float b, const std::string& id,
                        std::function<void()> onClick, const std::string& tooltip) {
-    hits_.push_back({l, t, r, b, id, tooltip, std::move(onClick)});
+    if (onClick) AddWidget(l,t,r,b,id,std::move(onClick),tooltip,id,BS_PUSHBUTTON,false);
+}
+
+void UiContext::AddWidget(float l,float t,float r,float b,const std::string& id,
+                          std::function<void()> onClick,const std::string& tooltip,
+                          const std::string& label,DWORD role,bool checked) {
+    Canvas::ClipHit(l,t,r,b);
+    l = std::max(l,0.f); r = std::min(r,width_dip_);
+    t = std::max(t,0.f); b = std::min(b,height_dip_);
+    if (r<=l || b<=t || id.empty()) return;
+    hits_.push_back({l, t, r, b, id, tooltip, std::move(onClick),label,role,checked});
 }
 
 bool UiContext::HandleMouseMove(float xDip, float yDip) {
@@ -69,7 +108,8 @@ bool UiContext::HandleMouseMove(float xDip, float yDip) {
     std::string nextTip;
     for (int i = (int)hits_.size() - 1; i >= 0; i--) {
         const auto& h = hits_[i];
-        if (xDip >= h.l && xDip <= h.r && yDip >= h.t && yDip <= h.b) {
+        if (xDip >= h.l && xDip < h.r && yDip >= h.t && yDip < h.b) {
+            if (!h.on_click) break;
             nextId = h.id;
             nextTip = h.tooltip;
             break;
@@ -94,11 +134,54 @@ bool UiContext::HandleMouseLeave() {
     return false;
 }
 
+bool UiContext::PointerDown(float x,float y) {
+    HandleMouseMove(x,y);
+    pressed_ = focus_ = hovered_id_;
+    return !pressed_.empty();
+}
+
+bool UiContext::PointerUp(float x,float y) {
+    HandleMouseMove(x,y);
+    bool activate = !pressed_.empty() && pressed_==hovered_id_;
+    CancelPress();
+    return activate && HandleClick(x,y);
+}
+
+bool UiContext::HandleKey(UINT key,bool reverse) {
+    if (key==VK_ESCAPE) { CancelPress(); focus_.clear(); return true; }
+    if (hits_.empty()) return false;
+    size_t i = 0;
+    while (i<hits_.size() && hits_[i].id!=focus_) ++i;
+    if (key==VK_TAB) {
+        size_t n = hits_.size();
+        for (size_t step=0; step<n; ++step) {
+            i = reverse ? (i+n-1)%n : (i==n ? 0 : (i+1)%n);
+            if (hits_[i].on_click) { focus_=hits_[i].id; return true; }
+        }
+        focus_.clear();
+        return false;
+    }
+    if ((key!=VK_SPACE && key!=VK_RETURN) || i==hits_.size()) return false;
+    if (!hits_[i].on_click) return false;
+    auto invoke = hits_[i].on_click;
+    invoke();
+    return true;
+}
+
+void UiContext::DrawFocus(Canvas& c) const {
+    for (auto& h : hits_) if (h.id==focus_) {
+        if (h.id==pressed_) c.FillRect(h.l,h.t,h.r,h.b,theme_.text,0.12f);
+        c.StrokeRoundRect(h.l,h.t,h.r,h.b,5,2,theme_.accent);
+    }
+}
+
 bool UiContext::HandleClick(float xDip, float yDip) {
     for (int i = (int)hits_.size() - 1; i >= 0; i--) {
         const auto& h = hits_[i];
-        if (xDip >= h.l && xDip <= h.r && yDip >= h.t && yDip <= h.b) {
-            if (h.on_click) h.on_click();
+        if (xDip >= h.l && xDip < h.r && yDip >= h.t && yDip < h.b) {
+            auto invoke = h.on_click;
+            if (!invoke) return false;
+            invoke();
             return true;
         }
     }
@@ -157,7 +240,7 @@ void UiContext::Button(Canvas& c, const std::string& id, const std::string& labe
     float fontSize = h >= 34.0f ? 13.0f : 12.0f;
     float ty = y + (h - fontSize * 1.35f) * 0.5f;
     c.DrawTextUtf8(label, x + 8.0f, ty, w - 16.0f, h, fontSize, fg, style == ButtonStyle::Primary, Canvas::Align::Center);
-    AddHit(x, y, x + w, y + h, id, std::move(onClick), tooltip);
+    AddWidget(x,y,x+w,y+h,id,std::move(onClick),tooltip,label,BS_PUSHBUTTON,false);
 }
 
 void UiContext::TabButton(Canvas& c, const std::string& id, const std::string& label,
@@ -173,7 +256,7 @@ void UiContext::TabButton(Canvas& c, const std::string& id, const std::string& l
     uint32_t fg = active ? theme_.accent : (hov ? theme_.text : theme_.text2);
     float ty = y + (h - 17.5f) * 0.5f;
     c.DrawTextUtf8(label, x + 14.0f, ty, w - 20.0f, h, 13.0f, fg, active);
-    AddHit(x, y, x + w, y + h, id, std::move(onClick));
+    AddWidget(x,y,x+w,y+h,id,std::move(onClick),{},label,BS_RADIOBUTTON,active);
 }
 
 void UiContext::Toggle(Canvas& c, const std::string& id, const std::string& label,
@@ -192,7 +275,7 @@ void UiContext::Toggle(Canvas& c, const std::string& id, const std::string& labe
     float knobX = value ? (sx + sw - 11.0f) : (sx + 11.0f);
     c.FillCircle(knobX, sy + sh * 0.5f, 8.0f, 0xffffff);
 
-    AddHit(x, y, x + w, y + h, id, std::move(onToggle));
+    AddWidget(x,y,x+w,y+h,id,std::move(onToggle),{},label,BS_CHECKBOX,value);
 }
 
 float UiContext::Pill(Canvas& c, const std::string& text, float x, float y,
@@ -277,15 +360,16 @@ void NativeEditHost::UpdateDpiAndTheme(float dpiScale, const Theme& theme) {
     }
 }
 
-HWND NativeEditHost::CreateEdit(int controlId, bool password, bool readOnly) {
+HWND NativeEditHost::CreateEdit(int controlId, bool password, bool readOnly, bool multiline, const std::wstring& placeholder) {
     if (!parent_) return nullptr;
-    DWORD style = WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL;
+    DWORD style = WS_CHILD | WS_TABSTOP | (multiline ? ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN : ES_AUTOHSCROLL);
     if (password) style |= ES_PASSWORD;
     if (readOnly) style |= ES_READONLY;
     HWND ed = CreateWindowExW(0, L"EDIT", L"", style, 0, 0, 100, 24,
                               parent_, (HMENU)(INT_PTR)controlId, hInst_, nullptr);
     if (ed) {
         if (font_) SendMessageW(ed, WM_SETFONT, (WPARAM)font_, FALSE);
+        if (!placeholder.empty()) SendMessageW(ed,EM_SETCUEBANNER,TRUE,(LPARAM)placeholder.c_str());
         edits_.push_back(ed);
     }
     return ed;
@@ -297,12 +381,16 @@ void NativeEditHost::SetBoundsDip(HWND edit, float x, float y, float w, float h,
     int py = (int)std::lround(y * scale_);
     int pw = std::max(1, (int)std::lround(w * scale_));
     int ph = std::max(1, (int)std::lround(h * scale_));
-    MoveWindow(edit, px, py, pw, ph, TRUE);
-    ShowWindow(edit, visible ? SW_SHOW : SW_HIDE);
+    RECT old{};
+    GetWindowRect(edit,&old);
+    MapWindowPoints(nullptr,parent_,(POINT*)&old,2);
+    if (old.left!=px || old.top!=py || old.right-old.left!=pw || old.bottom-old.top!=ph)
+        MoveWindow(edit, px, py, pw, ph, TRUE);
+    SetVisible(edit,visible);
 }
 
 void NativeEditHost::SetVisible(HWND edit, bool visible) {
-    if (edit && IsWindow(edit)) ShowWindow(edit, visible ? SW_SHOW : SW_HIDE);
+    if (edit && IsWindow(edit) && ((GetWindowLongW(edit,GWL_STYLE) & WS_VISIBLE)!=0)!=visible) ShowWindow(edit, visible ? SW_SHOW : SW_HIDE);
 }
 
 void NativeEditHost::Destroy() {

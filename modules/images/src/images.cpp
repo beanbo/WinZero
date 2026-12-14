@@ -14,17 +14,49 @@ bool DecodeWicFrame(IWICImagingFactory* fac, IWICBitmapDecoder* dec, RgbaImage& 
     IWICBitmapFrameDecode* frame = nullptr;
     IWICFormatConverter* conv = nullptr;
     bool ok = false;
+    RgbaImage image;
     if (SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(fac->CreateFormatConverter(&conv))) {
         const GUID fmt = premul ? GUID_WICPixelFormat32bppPBGRA : GUID_WICPixelFormat32bppBGRA;
         if (SUCCEEDED(conv->Initialize(frame, fmt, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
             UINT w = 0, h = 0;
-            if (SUCCEEDED(conv->GetSize(&w, &h)) && w > 0 && h > 0 && w <= 16384 && h <= 16384) {
-                out.w = (int)w;
-                out.h = (int)h;
-                out.bgra.resize((size_t)w * h * 4);
-                if (SUCCEEDED(conv->CopyPixels(nullptr, w * 4, (UINT)out.bgra.size(), out.bgra.data()))) {
-                    ok = true;
+            if (SUCCEEDED(conv->GetSize(&w,&h)) && w && h && w<=16384 && h<=16384 && (uint64_t)w*h<=33554432) {
+                unsigned orient = 1;
+                IWICMetadataQueryReader* meta = nullptr;
+                if (SUCCEEDED(frame->GetMetadataQueryReader(&meta))) {
+                    PROPVARIANT value{};
+                    if (SUCCEEDED(meta->GetMetadataByName(L"/app1/ifd/{ushort=274}",&value)) &&
+                        value.vt==VT_UI2 && value.uiVal>=1 && value.uiVal<=8) orient=value.uiVal;
+                    PropVariantClear(&value);
+                    meta->Release();
                 }
+                // WIC composes the flip before the rotation. EXIF 5 transposes, 7 transverses.
+                constexpr WICBitmapTransformOptions transforms[] = {
+                    WICBitmapTransformRotate0,WICBitmapTransformFlipHorizontal,WICBitmapTransformRotate180,
+                    WICBitmapTransformFlipVertical,
+                    (WICBitmapTransformOptions)(WICBitmapTransformRotate90|WICBitmapTransformFlipVertical),
+                    WICBitmapTransformRotate90,
+                    (WICBitmapTransformOptions)(WICBitmapTransformRotate270|WICBitmapTransformFlipVertical),
+                    WICBitmapTransformRotate270};
+                IWICBitmapFlipRotator* rotate = nullptr;
+                IWICBitmapSource* source = conv;
+                if (orient>1) {
+                    source = nullptr;
+                    if (SUCCEEDED(fac->CreateBitmapFlipRotator(&rotate)) &&
+                        SUCCEEDED(rotate->Initialize(conv,transforms[orient-1]))) source=rotate;
+                }
+                if (source && SUCCEEDED(source->GetSize(&w,&h))) {
+                    image.w=(int)w;
+                    image.h=(int)h;
+                    image.premultiplied=premul;
+                    image.bgra.resize((size_t)w*h*4);
+                    ok=SUCCEEDED(source->CopyPixels(nullptr,w*4,(UINT)image.bgra.size(),image.bgra.data()));
+                    if (ok) {
+                        image.opaque = true;
+                        for (size_t i=3;i<image.bgra.size();i+=4) if (image.bgra[i]!=255) { image.opaque=false; break; }
+                        out=std::move(image);
+                    }
+                }
+                if (rotate) rotate->Release();
             }
         }
     }
@@ -37,6 +69,7 @@ bool DecodeWicFrame(IWICImagingFactory* fac, IWICBitmapDecoder* dec, RgbaImage& 
 
 bool DecodeImageFile(const std::filesystem::path& path, RgbaImage& out, bool premultiplyAlpha) {
     ScopedCom com(COINIT_MULTITHREADED);
+    if (!com.Ok()) return false;
     IWICImagingFactory* fac = nullptr;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&fac)))) {
         return false;
@@ -53,8 +86,9 @@ bool DecodeImageFile(const std::filesystem::path& path, RgbaImage& out, bool pre
 }
 
 bool DecodeImageMemory(const uint8_t* bytes, size_t len, RgbaImage& out, bool premultiplyAlpha) {
-    if (!bytes || len == 0) return false;
+    if (!bytes || len == 0 || len > UINT32_MAX) return false;
     ScopedCom com(COINIT_MULTITHREADED);
+    if (!com.Ok()) return false;
     IWICImagingFactory* fac = nullptr;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&fac)))) {
         return false;
@@ -73,9 +107,10 @@ bool DecodeImageMemory(const uint8_t* bytes, size_t len, RgbaImage& out, bool pr
     return ok;
 }
 
-bool EncodeJpegMemory(const RgbaImage& img, int quality, std::vector<uint8_t>& out) {
-    if (img.Empty()) return false;
+static bool Encode(const RgbaImage& img, int quality, std::vector<uint8_t>& out, uint32_t bg, bool png) {
+    if (img.Empty() || (uint64_t)img.w*img.h>33554432) return false;
     ScopedCom com(COINIT_MULTITHREADED);
+    if (!com.Ok()) return false;
     IWICImagingFactory* fac = nullptr;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&fac)))) {
         return false;
@@ -86,10 +121,10 @@ bool EncodeJpegMemory(const RgbaImage& img, int quality, std::vector<uint8_t>& o
     IPropertyBag2* props = nullptr;
     bool ok = false;
     if (SUCCEEDED(CreateStreamOnHGlobal(nullptr, TRUE, &mem)) &&
-        SUCCEEDED(fac->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &enc)) &&
+        SUCCEEDED(fac->CreateEncoder(png ? GUID_ContainerFormatPng : GUID_ContainerFormatJpeg, nullptr, &enc)) &&
         SUCCEEDED(enc->Initialize(mem, WICBitmapEncoderNoCache)) &&
         SUCCEEDED(enc->CreateNewFrame(&frame, &props))) {
-        if (props) {
+        if (!png && props) {
             PROPBAG2 opt{};
             opt.pstrName = (LPOLESTR)L"ImageQuality";
             VARIANT v{};
@@ -98,18 +133,26 @@ bool EncodeJpegMemory(const RgbaImage& img, int quality, std::vector<uint8_t>& o
             props->Write(1, &opt, &v);
         }
         if (SUCCEEDED(frame->Initialize(props)) && SUCCEEDED(frame->SetSize((UINT)img.w, (UINT)img.h))) {
-            WICPixelFormatGUID pf = GUID_WICPixelFormat24bppBGR;
-            if (SUCCEEDED(frame->SetPixelFormat(&pf))) {
-                std::vector<uint8_t> bgr((size_t)img.w * img.h * 3);
-                const uint8_t* src = img.bgra.data();
-                uint8_t* dst = bgr.data();
-                size_t n = (size_t)img.w * img.h;
-                for (size_t i = 0; i < n; i++) {
-                    dst[i * 3 + 0] = src[i * 4 + 0];
-                    dst[i * 3 + 1] = src[i * 4 + 1];
-                    dst[i * 3 + 2] = src[i * 4 + 2];
+            const auto format = png ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR;
+            WICPixelFormatGUID pf = format;
+            if (SUCCEEDED(frame->SetPixelFormat(&pf)) && pf==format) {
+                const UINT channels = png ? 4 : 3;
+                std::vector<uint8_t> pixels((size_t)img.w * img.h * channels);
+                for (size_t i=0; i<(size_t)img.w*img.h; ++i) {
+                    unsigned alpha = img.bgra[4*i+3];
+                    if (png) pixels[4*i+3] = (uint8_t)alpha;
+                    for (int c=0; c<3; ++c) {
+                        unsigned v = img.bgra[4*i+c];
+                        if (png) {
+                            if (img.premultiplied) v = alpha ? (255*v+alpha/2)/alpha : 0;
+                        } else {
+                            if (!img.premultiplied) v = (v*alpha+127)/255;
+                            v += (((bg>>(8*c))&255)*(255-alpha)+127)/255;
+                        }
+                        pixels[channels*i+c] = (uint8_t)std::min(v,255u);
+                    }
                 }
-                if (SUCCEEDED(frame->WritePixels((UINT)img.h, (UINT)(img.w * 3), (UINT)bgr.size(), bgr.data())) &&
+                if (SUCCEEDED(frame->WritePixels((UINT)img.h,img.w*channels,(UINT)pixels.size(),pixels.data())) &&
                     SUCCEEDED(frame->Commit()) && SUCCEEDED(enc->Commit())) {
                     HGLOBAL hg = nullptr;
                     if (SUCCEEDED(GetHGlobalFromStream(mem, &hg)) && hg) {
@@ -136,9 +179,19 @@ bool EncodeJpegMemory(const RgbaImage& img, int quality, std::vector<uint8_t>& o
     return ok;
 }
 
+bool EncodeJpegMemory(const RgbaImage& img,int quality,std::vector<uint8_t>& out,uint32_t background) {
+    return Encode(img,quality,out,background,false);
+}
+bool EncodePngMemory(const RgbaImage& img,std::vector<uint8_t>& out) {
+    return Encode(img,0,out,0,true);
+}
+
 RgbaImage ResizeBgra(const RgbaImage& src, int dstW, int dstH) {
     RgbaImage dst;
     if (src.Empty() || dstW <= 0 || dstH <= 0) return dst;
+    if ((uint64_t)dstW*dstH>33554432 || dstW>16384 || dstH>16384) return dst;
+    dst.premultiplied = src.premultiplied;
+    dst.opaque = src.opaque;
     if (src.w == dstW && src.h == dstH) return src;
     dst.w = dstW;
     dst.h = dstH;
@@ -206,6 +259,17 @@ RgbaImage ResizeBgra(const RgbaImage& src, int dstW, int dstH) {
         }
     }
     return dst;
+}
+
+RgbaImage ResizeBgra(const RgbaImage& src,int w,int h,ResizeFilter filter) {
+    if (filter==ResizeFilter::Smooth) return ResizeBgra(src,w,h);
+    if (src.Empty() || w<=0 || h<=0 || w>16384 || h>16384 || (uint64_t)w*h>33554432) return {};
+    RgbaImage result{w,h,std::vector<uint8_t>((size_t)w*h*4),src.premultiplied,src.opaque};
+    for (int y=0;y<h;++y) for (int x=0;x<w;++x) {
+        size_t sx=(2ull*x+1)*src.w/(2*w),sy=(2ull*y+1)*src.h/(2*h);
+        memcpy(result.bgra.data()+((size_t)y*w+x)*4,src.bgra.data()+(sy*src.w+sx)*4,4);
+    }
+    return result;
 }
 
 }  // namespace wz

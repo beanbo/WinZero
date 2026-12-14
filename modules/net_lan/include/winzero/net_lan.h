@@ -4,6 +4,9 @@
 #include "winzero/platform.h"
 
 #include <atomic>
+#include <memory>
+#include <condition_variable>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -15,7 +18,7 @@
 namespace wz {
 
 // ==============================================================================
-// Local LAN Discovery & Windows Firewall (COM check + fast UAC netsh open)
+// Local LAN Discovery & Windows Firewall (read-only COM inspection)
 // ==============================================================================
 
 struct LanAddress {
@@ -40,7 +43,7 @@ std::vector<LanAddress> DetectLanAddresses(int port);
 // Checks Windows Firewall Private profile and rule status via INetFwPolicy2 COM (no PowerShell!)
 FirewallPortStatus GetFirewallPortStatus(const std::string& appName, int port);
 
-// Prompts UAC once to add an inbound Private/Domain TCP allow rule via netsh
+// Compatibility entry point. Returns status and instructions for manual review.
 FirewallPortStatus OpenFirewallPortUac(const std::string& appName, int port);
 
 // ==============================================================================
@@ -91,6 +94,9 @@ public:
     void Route(const std::string& method, const std::string& path, Handler handler, bool prefixMatch = false);
     void ServeStatic(const std::string& urlPrefix, const std::filesystem::path& rootDir);
 
+    // Configure before Start. Mutating requests and WS input require an explicit policy.
+    using Authorize = std::function<bool(const HttpRequest&)>;
+    void SetAccess(Authorize authorize, std::string httpOrigin = {}, std::string wsOrigin = {});
     void OnWsConnect(WsConnectHandler handler);
     void OnWsMessage(WsMessageHandler handler);
     void OnWsCountChanged(std::function<void(int)> handler);
@@ -98,7 +104,7 @@ public:
     int WsClientCount() const;
 
     // Pass port = 0 for an OS-assigned ephemeral port (query BoundPort() after Start).
-    bool Start(const std::string& bindHost = "127.0.0.1", int port = 0, bool enableCors = true);
+    bool Start(const std::string& bindHost = "127.0.0.1", int port = 0, bool enableCors = false);
     void Stop();
     bool IsRunning() const { return running_.load(); }
     int BoundPort() const { return bound_port_.load(); }
@@ -117,7 +123,16 @@ private:
 
     std::atomic<bool> running_{false};
     std::atomic<int> bound_port_{0};
-    bool cors_ = true;
+    struct Connection;
+    std::mutex lifecycle_mu_;
+    mutable std::mutex clients_mu_;
+    std::condition_variable work_;
+    std::deque<std::shared_ptr<Connection>> pending_;
+    std::vector<std::shared_ptr<Connection>> active_;
+    std::vector<std::thread> pool_;
+    Authorize authorize_;
+    std::string http_origin_, ws_origin_;
+    bool cors_ = false;
     uintptr_t listen_sock_ = (uintptr_t)(~0ull);
     std::thread accept_thread_;
 
@@ -128,12 +143,12 @@ private:
     WsMessageHandler ws_message_;
     std::function<void(int)> ws_count_cb_;
 
-    mutable std::mutex ws_mu_;
-    std::vector<uintptr_t> ws_clients_;
-
     void AcceptLoop();
-    void HandleClient(uintptr_t rawSock);
-    void HandleWebSocket(uintptr_t rawSock, const std::string& wsKey);
+    void Worker();
+    void RequestStop();
+    void Join();
+    void HandleClient(Connection&);
+    void HandleWebSocket(Connection&, const std::string& key, bool canWrite);
     HttpResponse DispatchHttp(const HttpRequest& req);
 };
 

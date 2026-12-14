@@ -1,4 +1,4 @@
-; WinZero Inno Setup 6 Per-User Installer Template (zero UAC, supports silent in-app GitHub updates)
+; Example only. Not a supported update channel.
 #define MyAppName "@APP_NAME@"
 #define MyAppVersion "@APP_VERSION@"
 #define MyAppPublisher "@APP_PUBLISHER@"
@@ -26,8 +26,9 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 ShowLanguageDialog=auto
-ArchitecturesInstallIn64BitMode=x64compatible
-CloseApplications=force
+ArchitecturesAllowed=@INNO_ARCH@
+ArchitecturesInstallIn64BitMode=@INNO_ARCH@
+CloseApplications=no
 RestartApplications=no
 
 [Languages]
@@ -54,9 +55,7 @@ Name: "desktopicon"; Description: "{cm:DesktopIcon}"; GroupDescription: "{cm:Add
 Name: "autostart"; Description: "{cm:AutoStart}"; GroupDescription: "{cm:AutoStartGroup}"; Flags: unchecked
 
 [Files]
-Source: "..\build\Release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-; Add optional lazy DLLs or assets below:
-; Source: "..\build\Release\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+@INNO_FILES@
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
@@ -68,4 +67,3 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--show"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--show"; Description: "{cm:LaunchApp}"; Flags: nowait skipifnotsilent

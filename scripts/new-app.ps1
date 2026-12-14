@@ -1,109 +1,105 @@
-﻿<#
-.SYNOPSIS
-    Scaffolds a new instant Windows 11 C++20 app powered by WinZero.
-.EXAMPLE
-    pwsh scripts\new-app.ps1 -Name ClipboardSpy -Dest C:\Main\Projects\ClipboardSpy -Modules tray,settings
-#>
+#Requires -Version 7
 param(
-    [Parameter(Mandatory = $true)][string]$Name,
-    [Parameter(Mandatory = $true)][string]$Dest,
+    [Parameter(Mandatory)][ValidatePattern('^[A-Za-z][A-Za-z0-9_-]*$')][string]$Name,
+    [Parameter(Mandatory)][string]$Dest,
+    [ValidateSet('Desktop','Headless','Realtime')][string]$Profile = 'Desktop',
     [string[]]$Modules = @(),
-    [string]$Publisher = 'beanbo',
-    [string]$Description = '',
-    [ValidateSet('local', 'fetchcontent')][string]$LinkMode = 'local'
+    [string]$Publisher = $Name,
+    [string]$Description = $Name,
+    [ValidateSet('local','fetchcontent','package')][string]$LinkMode = 'local',
+    [string]$Revision
 )
 $ErrorActionPreference = 'Stop'
-
-if ($Name -notmatch '^[A-Za-z][A-Za-z0-9_-]*$') {
-    throw "Name must start with a letter and contain only letters, digits, '_' or '-'"
-}
-
-$validModules = @('tray', 'images', 'settings', 'updater', 'net_lan')
-$normModules = @()
-foreach ($m in $Modules) {
-    foreach ($part in ($m -split ',')) {
-        $p = $part.Trim().ToLowerInvariant()
-        if (-not $p) { continue }
-        if ($validModules -notcontains $p) {
-            throw "Unknown WinZero module '$p'. Valid modules: $($validModules -join ', ')"
-        }
-        if ($normModules -notcontains $p) { $normModules += $p }
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$registry = Get-Content -LiteralPath "$root/cmake/modules.txt"
+$enabled = @()
+foreach ($item in $Modules) {
+    foreach ($part in $item.Split(',')) {
+        $key = $part.Trim().ToLowerInvariant()
+        if ($key -notin $registry -or $Profile -ne 'Desktop') { throw "Unsupported $Profile module $key" }
+        if ($key -notin $enabled) { $enabled += $key }
     }
 }
-
-$winZeroRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$winZeroCmake = $winZeroRoot.Replace('\', '/')
-if (-not $Description) { $Description = "$Name — Instant native Windows 11 app powered by WinZero" }
-
-New-Item -ItemType Directory -Force (Join-Path $Dest 'src') | Out-Null
-
-$modulesBlock = ''
-if ($normModules.Count -gt 0) {
-    $modulesBlock = "`n    MODULES`n        " + ($normModules -join ' ')
+if ($LinkMode -eq 'fetchcontent' -and $Revision -notmatch '^[a-fA-F0-9]{40}$') {
+    throw 'FetchContent requires -Revision with a complete commit SHA'
 }
-
-$defaultWinZeroDir = if ($LinkMode -eq 'local') { $winZeroCmake } else { '' }
-
-$cmakeContent = @"
+if ($LinkMode -eq 'local' -and !(Test-Path -LiteralPath "$root/CMakeLists.txt")) {
+    $LinkMode = 'package'
+}
+if (Test-Path -LiteralPath $Dest) {
+    if (!(Test-Path -LiteralPath $Dest -PathType Container) -or (Get-ChildItem -LiteralPath $Dest -Force)) {
+        throw 'Destination must be new or empty'
+    }
+}
+function ConvertTo-CMakeArgument([string]$Text) {
+    if ($Text -match '[\r\n;]' -or $Text.Contains('$<')) { throw 'Invalid metadata' }
+    $delimiter = '='
+    while ($Text.Contains("]$delimiter]")) { $delimiter += '=' }
+    return "[$delimiter[$Text]$delimiter]"
+}
+$publisherArg = ConvertTo-CMakeArgument $Publisher
+$descriptionArg = ConvertTo-CMakeArgument $Description
+$link = switch ($LinkMode) {
+    'local' { @'
+set(WINZERO_DIR "" CACHE PATH "WinZero source checkout")
+if(NOT WINZERO_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.winzero-local")
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/.winzero-local" WINZERO_DIR LIMIT_COUNT 1 ENCODING UTF-8)
+endif()
+add_subdirectory("${WINZERO_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/sdk" EXCLUDE_FROM_ALL)
+'@ }
+    'package' { 'find_package(WinZero CONFIG REQUIRED)' }
+    'fetchcontent' { @"
+include(FetchContent)
+FetchContent_Declare(winzero GIT_REPOSITORY https://github.com/beanbo/WinZero.git
+    GIT_TAG $Revision GIT_SHALLOW FALSE GIT_SUBMODULES "")
+FetchContent_MakeAvailable(winzero)
+"@ }
+}
+$moduleArgs = if ($enabled.Count) { 'MODULES ' + ($enabled -join ' ') } else { '' }
+$body = switch ($Profile) {
+    Desktop { @"
+set(publisher $publisherArg)
+set(description $descriptionArg)
+winzero_add_app($Name NAME "$Name" VERSION "`${APP_VERSION}"
+    PUBLISHER "`${publisher}" DESCRIPTION "`${description}"
+    HOT_SOURCES src/main.cpp $moduleArgs)
+option(${Name}_BUILD_SETUP "Build per-user Setup" OFF)
+if(${Name}_BUILD_SETUP)
+    winzero_add_setup(${Name}-Setup APP_TARGET $Name APP_ID "$Name"
+        PUBLISHER "`${publisher}" DESCRIPTION "`${description}")
+endif()
+enable_testing()
+add_test(NAME first_frame COMMAND $Name --bench --bench-out=frame.json)
+"@ }
+    Headless { "winzero_add_headless($Name src/main.cpp VERSION `"`${APP_VERSION}`")`nenable_testing()`nadd_test(NAME replay COMMAND $Name)" }
+    Realtime { "winzero_add_realtime($Name src/main.cpp VERSION `"`${APP_VERSION}`")`nenable_testing()`nadd_test(NAME replay COMMAND $Name --replay)" }
+}
+$cmake = @"
 cmake_minimum_required(VERSION 3.25)
 project($Name VERSION 0.1.0 LANGUAGES C CXX RC)
-
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "`${CMAKE_BINARY_DIR}")
-
-set(WINZERO_DIR "$defaultWinZeroDir" CACHE PATH "Optional path to local WinZero checkout")
-set(WINZERO_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(WINZERO_BUILD_SETUP OFF CACHE BOOL "" FORCE)
-
-if(WINZERO_DIR AND EXISTS "`${WINZERO_DIR}/CMakeLists.txt")
-    add_subdirectory("`${WINZERO_DIR}" "`${CMAKE_BINARY_DIR}/_winzero")
-else()
-    include(FetchContent)
-    FetchContent_Declare(
-        winzero
-        GIT_REPOSITORY https://github.com/beanbo/WinZero.git
-        GIT_TAG main
-        GIT_SHALLOW TRUE
-    )
-    FetchContent_MakeAvailable(winzero)
-endif()
-
-winzero_init_toolchain()
-
-winzero_add_app($Name
-    NAME "$Name"
-    VERSION `${PROJECT_VERSION}
-    DESCRIPTION "$Description"
-    PUBLISHER "$Publisher"
-    HOT_SOURCES
-        src/main.cpp
-    # Put cold-path sources here (/O1 for smaller EXE):
-    # COLD_SOURCES
-    #     src/cold_feature.cpp$modulesBlock
-)
-
-option(${Name}_BUILD_SETUP "Build per-user self-extracting Setup.exe" OFF)
-if(${Name}_BUILD_SETUP)
-    winzero_add_setup(${Name}-Setup
-        APP_TARGET $Name
-        NAME "$Name"
-        VERSION `${PROJECT_VERSION}
-        PUBLISHER "$Publisher"
-        DESCRIPTION "$Description"
-    )
-endif()
+$link
+set(APP_VERSION "0.1.0" CACHE STRING "Application SemVer")
+$body
 "@
-
-Set-Content -Path (Join-Path $Dest 'CMakeLists.txt') -Value $cmakeContent -Encoding UTF8
-
-$starterMain = Get-Content (Join-Path $winZeroRoot 'templates\starter\src\main.cpp') -Raw
-$starterMain = $starterMain.Replace('WinZero.Starter', "$Name.Main").Replace('WinZero_Starter_SingleInstance', "${Name}_SingleInstance")
-Set-Content -Path (Join-Path $Dest 'src\main.cpp') -Value $starterMain -Encoding UTF8
-
-Copy-Item (Join-Path $winZeroRoot 'templates\starter\build.ps1') (Join-Path $Dest 'build.ps1') -Force
-Copy-Item (Join-Path $winZeroRoot '.gitignore') (Join-Path $Dest '.gitignore') -Force
-
-Write-Host "Scaffolded WinZero app '$Name' at $Dest"
-Write-Host "Build:  pwsh -NoProfile -File `"$Dest\build.ps1`""
-Write-Host "Bench:  python `"$winZeroRoot\bench\bench.py`" run `"$Dest\build\Release\$Name.exe`" --runs 10"
+[IO.Directory]::CreateDirectory("$Dest/src") | Out-Null
+[IO.Directory]::CreateDirectory("$Dest/tools") | Out-Null
+Set-Content -LiteralPath "$Dest/CMakeLists.txt" -Value $cmake -Encoding utf8NoBOM
+if ($LinkMode -eq 'local') {
+    Set-Content -LiteralPath "$Dest/.winzero-local" -Value $root.Replace('\','/') -Encoding utf8NoBOM
+}
+if ($Profile -eq 'Desktop') {
+    $source = (Get-Content "$root/templates/starter/src/main.cpp" -Raw).Replace('WinZero.Starter',"$Name.Main").Replace('WinZero_Starter_SingleInstance',"${Name}_SingleInstance")
+    Set-Content -LiteralPath "$Dest/src/main.cpp" -Value $source -Encoding utf8NoBOM
+} else {
+    Copy-Item "$root/templates/headless/simulation.h" "$Dest/src"
+    if ($Profile -eq 'Realtime') {
+        Copy-Item "$root/templates/realtime/*" "$Dest/src"
+    } else {
+        Copy-Item "$root/templates/headless/main.cpp" "$Dest/src"
+    }
+}
+Copy-Item "$root/tools/msvc.cmd" "$Dest/tools"
+Copy-Item "$root/templates/starter/build.ps1" $Dest
+Copy-Item "$root/.gitignore" $Dest
+Add-Content -LiteralPath "$Dest/.gitignore" -Value '.winzero-local'
+Write-Host "Created $Profile project $Name in $Dest"
