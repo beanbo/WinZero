@@ -122,7 +122,16 @@ inline std::string Build(Index& target,std::stop_token stop,size_t limit=SIZE_MA
     if (!error.empty()) return error;
     if (stop.stop_requested()) return "Cancelled";
     if (read.state!=wz::ReadState::End && !enough) return ReadFailure(read);
-    return target.file->Current() ? "" : "File changed. Reopen to refresh.";
+    if (!target.file->Current()) return "File changed. Reopen to refresh.";
+    if (target.filtered) {
+        // A search may supersede initial indexing. Publish the offsets independently
+        // of its filtered view so clearing or changing the query can reuse them.
+        auto full=std::make_shared<Index>();
+        full->file=target.file;
+        full->offsets.swap(target.offsets);
+        target.source=std::move(full);
+    }
+    return {};
 }
 
 // Reuse the complete stable index for filtering. Each read ends at a line boundary

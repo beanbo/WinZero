@@ -1,6 +1,10 @@
 # Change log
 
-## 1.1.0-rc.1 — large UTF-8 logs
+## 1.1.0-rc.2 — log search and recovery
+
+- Restore the complete document when a search supersedes initial indexing. Verify filtering before indexing completes, clearing a reversed result and repeating the search.
+
+## 1.1.0-rc.1 — superseded development candidate
 
 - Try WinZeroLogViewer to browse a first page during indexing, filter files, reverse row order and keep the selected record across changes. Drop a file on the window or use Ctrl+O.
 - Add an optional virtual table, a retained paint path, typed open requests, cancellable block reads and a reusable image decoder. Existing 1.0 headers remain compatible.

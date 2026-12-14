@@ -156,7 +156,7 @@ class Viewer final : public wz::RegionWindow {
         indexed_=false;
         const auto source=index_->file;
         auto complete=index_->source ? index_->source : index_;
-        if (complete->offsets.back()!=source->Size()) complete.reset();
+        if (complete->filtered || complete->offsets.back()!=source->Size()) complete.reset();
         const auto serial=++indexSerial_;
         const auto gen=generation_;
         auto send=GetUiSender();

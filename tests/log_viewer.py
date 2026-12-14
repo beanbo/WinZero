@@ -165,6 +165,26 @@ def exercise(exe,folder,fixtures):
     assert summary["opened"]==25 and summary["shown"]==23 and summary['partial']>0
 
 
+def early_filter(exe, folder, count):
+    # Submit the first query while the viewer still has only a prefix index.
+    app=Client(exe,folder,folder.parent/'early-filter.json',1800)
+    try:
+        app.attach()
+        assert 'of 256,' in app.row(0), "initial page must still be a prefix"
+        app.query("needle")
+        wait(lambda:app.row(0).startswith("Row 17, "))
+        app.key(0x73)
+        app.query("")
+        wait(lambda:f"of {count}," in app.row(0),7)
+        app.key(0x24)
+        wait(lambda:app.row(0).startswith(f"Row {count}, "))
+        app.query("needle")
+        wait(lambda:app.row(0).startswith(f"Row {count//7919*7919}, "))
+        print("PASS early search, reverse, clear to full index, search again",flush=True)
+    finally:
+        app.close()
+
+
 if __name__=="__main__":
     cli=argparse.ArgumentParser()
     cli.add_argument('exe',type=Path)
@@ -174,3 +194,4 @@ if __name__=="__main__":
         folder=Path(tmp)/'fixtures'
         fixtures=logdata.build(folder,args.rows)
         exercise(args.exe.absolute(),folder,fixtures)
+        if args.rows>=7919: early_filter(args.exe.absolute(),folder,args.rows)

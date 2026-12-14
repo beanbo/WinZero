@@ -26,6 +26,8 @@ int main() {
     auto filtered=std::make_shared<Index>();
     filtered->file=index->file;
     VERIFY(Build(*filtered,{},SIZE_MAX,"needle").empty() && filtered->Count()==295);
+    VERIFY(filtered->source && !filtered->source->filtered &&
+           filtered->source->Count()==5003 && filtered->source->offsets==index->offsets);
     auto reuse=std::make_shared<Index>();
     double firstMatch=0;
     VERIFY(Filter(*reuse,index,"needle",{},firstMatch).empty() && firstMatch>0);
