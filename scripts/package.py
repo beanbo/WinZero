@@ -35,6 +35,17 @@ def check_private(path, label):
                              (b"-----begin private key-----", "private key"),
                              (b"ghp_", "token prefix"), (b"github_pat_", "token prefix")):
         if marker in data:
+            if category == "token prefix":
+                # Log only the shape, never matched bytes or their neighbours.
+                raw = path.read_bytes()
+                i = data.index(marker)
+                tail = data[i+len(marker):i+len(marker)+140]
+                prefix = "classic" if len(marker)==4 else "fine-grained"
+                chars = len(re.match(rb"[a-z0-9_]*",tail)[0])
+                print("Potential token in", label, "kind", prefix,
+                      "contiguous", marker in raw.lower(),
+                      "wide", marker.decode().encode("utf-16le") in raw.lower(),
+                      "following characters", chars, flush=True)
             raise ValueError(f"{category} in {label}, offset {data.index(marker)}")
 
 

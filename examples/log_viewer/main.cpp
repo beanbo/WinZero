@@ -53,7 +53,9 @@ class Viewer final : public wz::RegionWindow {
     }
     void Scrollbar() {
         if (!bar_) return;
-        SCROLLINFO info{sizeof(info),SIF_RANGE|SIF_PAGE|SIF_POS|SIF_DISABLENOSCROLL};
+        SCROLLINFO info{};
+        info.cbSize=sizeof(info);
+        info.fMask=SIF_RANGE|SIF_PAGE|SIF_POS|SIF_DISABLENOSCROLL;
         info.nMax=(int)std::min<size_t>(table_.Count()?table_.Count()-1:0,INT_MAX);
         info.nPage=(UINT)Capacity();
         info.nPos=(int)std::min<size_t>(table_.First(),INT_MAX);
@@ -426,7 +428,9 @@ public:
                 case SB_BOTTOM:Jump(SIZE_MAX);break;
                 case SB_THUMBTRACK:
                 case SB_THUMBPOSITION: {
-                    SCROLLINFO info{sizeof(info),SIF_TRACKPOS};
+                    SCROLLINFO info{};
+                    info.cbSize=sizeof(info);
+                    info.fMask=SIF_TRACKPOS;
                     if (GetScrollInfo(bar_,SB_CTL,&info)) Jump((size_t)info.nTrackPos);
                     break;
                 }
