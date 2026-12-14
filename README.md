@@ -4,7 +4,7 @@
 
 WinZero is a C++20 kit for Windows 11. Desktop renders its first frame into a CPU bitmap with DirectWrite and GDI. A console application can use the same files, timers and task interfaces without linking the window library. The SDL3 renderer is an opt-in preview. Version 1.0 supports one monitor. Mixed-DPI moves between displays are experimental. Updates require manual installation after checking the published SHA-256 hashes.
 
-**1.0.0-rc.3 is a release candidate for testing.** The supported test target is Windows 11 x64 with Visual Studio 2022 and the Desktop development with C++ workload. Install the CMake tools and Ninja, PowerShell 7 and Python 3.10 or later. The optional screenshot test uses Pillow. The basic Windows build has no package downloads.
+**WinZero 1.0.0** targets Windows 11 x64 with Visual Studio 2022 and the Desktop development with C++ workload. Install the CMake tools and Ninja, PowerShell 7 and Python 3.10 or later. The optional screenshot test uses Pillow. The basic Windows build has no package downloads.
 
 ## Create and build an application
 
@@ -63,6 +63,6 @@ Set `CMAKE_PREFIX_PATH` to the unpacked SDK directory. The regular frame benchma
 | Minimal | 284,160 | 286,720 |
 | Showcase with all five modules | 515,584 | 532,480 |
 
-For the unsigned 1.0.0-rc.3 kit, warm Minimal startup on the reference PC must meet both medians of **60 ms from launch** and **30 ms from entry into `Run`**. Both clocks stop after the first visible frame and `DwmFlush`. The 45 ms / 16 ms optimization targets and relative regression checks remain in place. Use the [benchmark protocol](bench/README.md) and report VM and physical results separately. On the physical reference PC, four RC3 series of 30 warm starts gave medians of **51.86–52.42 ms** from launch and **25.62–26.30 ms** inside the process. See the [RC3 acceptance report](docs/acceptance-1.0.0-rc.3.ru.md) and [machine-readable baseline](bench/baseline-v1.0.json) for p95 variability, the exact build and open release checks. ARM64 has compile-only evidence.
+The sizes above refer to the unsigned RC3 reference kit. For the final build, warm Minimal startup on the reference PC must meet both medians of **60 ms from launch** and **30 ms from entry into `Run`**. Both clocks stop after the first visible frame and `DwmFlush`. The 45 ms / 16 ms optimization targets and relative regression checks remain in place. Use the [benchmark protocol](bench/README.md) and report VM and physical results separately. On the physical reference PC, four RC3 series of 30 warm starts gave medians of **51.86–52.42 ms** from launch and **25.62–26.30 ms** inside the process. See the [RC3 acceptance report](docs/acceptance-1.0.0-rc.3.ru.md) and [machine-readable baseline](bench/baseline-v1.0.json) for p95 variability, the exact build and open release checks. ARM64 has compile-only evidence.
 
 Showcase starts its companion server on loopback. LAN sharing requires an explicit action. Updates are manual. A release notification cannot execute a downloaded file. Read the [limitations](docs/limits.md) before installing.

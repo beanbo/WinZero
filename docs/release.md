@@ -1,6 +1,6 @@
 # Release rehearsal
 
-The current 1.0.0-rc.3 candidate is for local acceptance. The CI definition and the release-draft workflow have separate permissions. Workflow files alone do not configure a protected environment.
+Version 1.0.0 uses the source API approved against RC3. Validate the final tagged files under their own version, checksums and workflow run. The CI definition and the release-draft workflow have separate permissions. Workflow files alone do not configure a protected environment.
 
 ## Build and independent checks
 

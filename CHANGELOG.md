@@ -1,11 +1,17 @@
 # Change log
 
-## Unreleased after RC3
+## 1.0.0 — Windows 11 x64
+
+- The WinZero SDK supports the C++20 source API with MSVC 2022 and the static CRT. It includes base, Desktop, Headless, tray, images, settings, updater, local networking and a per-user installer with rollback.
+- Use the SDK ZIP for development or the standalone examples to try WinZero. Setup installs Showcase for the current user. See the migration guide before upgrading a 0.1.0 installation.
+- Executables are unsigned. Install updates manually after checking the matching SHA-256 entry in SHA256SUMS.
+- Support covers one monitor. Mixed-DPI transitions are experimental. Realtime remains a preview, Inno is an example and ARM64 has compile-only evidence.
+- The package check compares the installed headers to the approved 1.0 source API independently of the supplied manifest.
 
 - Draw five-digit object IDs in the existing marker batch. Verify the glyphs by reading the GPU image at three scene sizes. Exercise SDL composition events, committed Unicode input and text-input shutdown.
 - Compare warm 64 KiB reads and mapped views of an 8 GiB sparse file. Report the average of both middle observations for the scheduler median.
 
-## 1.0.0-rc.3 — local candidate for review
+## 1.0.0-rc.3 — release candidate
 
 - Register the Showcase notification icon concurrently with the local server and editor after the first frame. Keep an independent icon handle across DPI changes. Readiness still requires a working tray, editor, server and preview.
 - Exercise immediate exit, exit while the native edit opens and hide/restore/exit with a real tray icon in separate processes.
