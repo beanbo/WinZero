@@ -789,11 +789,26 @@
     }
   },
   "release_pending": [
-    "mixed-DPI hardware test",
-    "protected GitHub environment and CI",
     "final tagged artifact review, clean-machine download and channel verification",
     "review of the exact final release evidence"
   ],
   "source_api_approved": true,
-  "scope": "Local RC3 observations. The raw evidence archive is retained privately."
+  "scope": "Local RC3 observations. The raw evidence archive is retained privately.",
+  "support": {
+    "monitors": 1,
+    "mixed_dpi": "experimental",
+    "arm64": "compile-only",
+    "updates": "manual-only"
+  },
+  "ci": {
+    "first_verified_run": 49243412570,
+    "source_revision": "772d7dcc4b1eb35e40a785344c6f0196e3144ac4",
+    "platform": "windows-2022",
+    "configurations": [
+      "Debug",
+      "Release"
+    ],
+    "status": "success",
+    "ref_type": "branch"
+  }
 }

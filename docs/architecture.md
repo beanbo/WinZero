@@ -5,6 +5,8 @@ It includes base, Desktop, Headless, tray, images, settings, updater, net_lan, t
 generator, lazy DLL interface and the per-user Setup. Install updates manually after checking
 the published hashes. Executable downloads are never launched automatically. ARM64 and the
 Inno example carry no runtime support commitment in this release.
+The supported desktop configuration has one monitor. Multi-monitor operation,
+transitions between different DPIs and display removal are experimental in 1.0.
 Base contains no window types. Desktop retains the core entry points. Headless consumes
 base directly. Realtime and experimental adapters are preview only. A plugin owns all
 objects it allocates. The C boundary is explicitly versioned.

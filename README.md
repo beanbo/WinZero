@@ -2,7 +2,7 @@
 
 [Русский](README.ru.md) · [Windows CI](https://github.com/beanbo/WinZero/actions/workflows/test.yml) · [API](docs/api.md) · [Migration](docs/migration.md)
 
-WinZero is a C++20 kit for Windows 11. Desktop renders its first frame into a CPU bitmap with DirectWrite and GDI. A console application can use the same files, timers and task interfaces without linking the window library. The SDL3 renderer is an opt-in preview.
+WinZero is a C++20 kit for Windows 11. Desktop renders its first frame into a CPU bitmap with DirectWrite and GDI. A console application can use the same files, timers and task interfaces without linking the window library. The SDL3 renderer is an opt-in preview. Version 1.0 supports one monitor. Mixed-DPI moves between displays are experimental. Updates require manual installation after checking the published SHA-256 hashes.
 
 **1.0.0-rc.3 is a release candidate for testing.** The supported test target is Windows 11 x64 with Visual Studio 2022 and the Desktop development with C++ workload. Install the CMake tools and Ninja, PowerShell 7 and Python 3.10 or later. The optional screenshot test uses Pillow. The basic Windows build has no package downloads.
 

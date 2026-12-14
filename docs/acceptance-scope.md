@@ -8,4 +8,4 @@ The normal CTest profile never installs an application or edits the account's re
 
 The [RC3 report](acceptance-1.0.0-rc.3.ru.md) and [baseline](../bench/baseline-v1.0.json) identify the exact x64 kit and its measurements. The [Minimal retest](minimal-startup-2026-12-13.ru.md) records the earlier decision about startup budgets. The local RC3 checks include two independent clients, an hour of continuous workload and 20 GPU trials. A later source-only preview adds numeric labels. Its measurements are recorded separately.
 
-Remaining checks include physical mixed-DPI displays, spoken accessibility output, API approval, protected CI and validation of the final downloaded assets. The development kit does not publish tags, deploy updates or change third-party production applications.
+The 1.0 source API was approved on 2026-12-14 for single-monitor Windows 11 x64. Mixed-DPI operation remains experimental. Spoken accessibility output and the exact downloaded release assets require separate checks. The development kit does not publish tags, deploy updates or change third-party production applications.
