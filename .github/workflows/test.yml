@@ -14,7 +14,12 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: ./build.ps1 -Config ${{ matrix.config }}
+      - name: Build under a workspace-local temporary directory
+        shell: pwsh
+        run: |
+          $scratch=Join-Path $env:GITHUB_WORKSPACE 'build/compiler-temp'
+          $env:TEMP=$env:TMP=(New-Item -ItemType Directory -Force -Path $scratch).FullName
+          ./build.ps1 -Config ${{ matrix.config }}
       - run: python tests/verify.py build/${{ matrix.config }} --config ${{ matrix.config }}
       - name: Install SDK and build external clients
         shell: pwsh

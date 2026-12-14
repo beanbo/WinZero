@@ -27,10 +27,15 @@ def git(*args):
     return subprocess.check_output(["git","-C",ROOT,*args],text=True).strip()
 
 
-def private(data):
-    data = data.lower().replace(b"\0",b"").replace(b"/",b"\\")
-    return any(s in data for s in (b":\\users\\",b":\\main\\projects\\",b"-----begin private key-----",
-                                  b"ghp_",b"github_pat_"))
+def check_private(path, label):
+    # Report the category only. A matching string may itself be sensitive.
+    data = path.read_bytes().lower().replace(b"\0", b"").replace(b"/", b"\\")
+    for marker, category in ((b":\\users\\", "profile path"),
+                             (b":\\main\\projects\\", "local workspace"),
+                             (b"-----begin private key-----", "private key"),
+                             (b"ghp_", "token prefix"), (b"github_pat_", "token prefix")):
+        if marker in data:
+            raise ValueError(f"{category} in {label}, offset {data.index(marker)}")
 
 
 def package(build, sdk, out, arch, sha):
@@ -67,7 +72,7 @@ def package(build, sdk, out, arch, sha):
             name=path.relative_to(sdk).as_posix()
             require(not path.is_symlink() and path.suffix.lower() not in (".pdb",".log",".key",".pfx",".pyc",".obj"),
                     f"unexpected SDK file {name}")
-            require(not private(path.read_bytes()),f"review local path or secret in {name}")
+            check_private(path, name)
             z.write(path,name)
     metadata["files"][archive.name]=digest(archive)
     executables = ["WinZeroMinimal","WinZeroShowcase","WinZeroShowcase-Setup","WinZeroHeadless"]
@@ -83,7 +88,7 @@ def package(build, sdk, out, arch, sha):
         if name=="WinZeroShowcase":
             require(pe["exe_bytes"]<=532480,"showcase budget")
         require(version.encode("utf-16-le") in source.read_bytes(),"missing version resource")
-        require(not private(source.read_bytes()),"review local path or secret in "+name)
+        check_private(source, name)
         filename = f"WinZeroShowcase-{stem}-Setup.exe" if name.endswith("-Setup") else f"{name}-{stem}.exe"
         shutil.copyfile(source,out/filename)
         metadata["files"][filename]=pe["sha256"]
