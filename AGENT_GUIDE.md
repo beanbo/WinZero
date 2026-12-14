@@ -11,6 +11,8 @@ Start with [the SDK contracts](docs/api.md), [known limits](docs/limits.md) and 
 - Avoid transferring ownership between different C++ runtimes. Plugin create and release calls belong to the same module. Keep leases until the call completes.
 - Never silently execute release downloads. Review the [security policy](SECURITY.md).
 
+For a memory-backed visible range use [VirtualTable](docs/log-viewer.md) and a stable RowSource. A RegionWindow painter receives a physical damage rectangle. Keep accessibility and hit testing synchronized after scroll. Parse files and prepare thumbnails on cancellable workers. Discard results from previous generations before changing UI state.
+
 ## Building
 
 Use PowerShell 7 and the included tools/msvc.cmd. Internal targets use C++20, a static CRT, UTF-8, strict warnings and target-local options. Keep third-party exceptions file-local. Use the profiles and module list from [recipes](docs/recipes.md). Generated bootstraps must not depend on a developer's personal path.

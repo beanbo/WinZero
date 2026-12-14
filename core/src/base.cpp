@@ -21,25 +21,23 @@ struct Clock {
 
 bool HashBcrypt(LPCWSTR algId, const uint8_t* data, size_t len, std::vector<uint8_t>& digest) {
     if ((!data && len) || len > ULONG_MAX) return false;
-    BCRYPT_ALG_HANDLE alg = nullptr;
-    BCRYPT_HASH_HANDLE hash = nullptr;
-    bool ok = false;
-    if (BCryptOpenAlgorithmProvider(&alg, algId, nullptr, 0) == 0) {
-        DWORD objLen = 0, cb = 0, hashLen = 0;
-        if (BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH, (PUCHAR)&objLen, sizeof(objLen), &cb, 0) == 0 &&
-            BCryptGetProperty(alg, BCRYPT_HASH_LENGTH, (PUCHAR)&hashLen, sizeof(hashLen), &cb, 0) == 0) {
-            std::vector<uint8_t> obj(objLen);
-            digest.resize(hashLen);
-            if (BCryptCreateHash(alg, &hash, obj.data(), objLen, nullptr, 0, 0) == 0 &&
-                BCryptHashData(hash, (PUCHAR)data, (ULONG)len, 0) == 0 &&
-                BCryptFinishHash(hash, digest.data(), hashLen, 0) == 0) {
-                ok = true;
-            }
+    struct Hash {
+        BCRYPT_ALG_HANDLE alg = nullptr;
+        BCRYPT_HASH_HANDLE handle = nullptr;
+        ~Hash() {
+            if (handle) BCryptDestroyHash(handle);
+            if (alg) BCryptCloseAlgorithmProvider(alg,0);
         }
-    }
-    if (hash) BCryptDestroyHash(hash);
-    if (alg) BCryptCloseAlgorithmProvider(alg, 0);
-    return ok;
+    } state;
+    if (BCryptOpenAlgorithmProvider(&state.alg,algId,nullptr,0)!=0) return false;
+    DWORD length=0,actual=0;
+    if (BCryptGetProperty(state.alg,BCRYPT_HASH_LENGTH,(PUCHAR)&length,sizeof(length),&actual,0)!=0 ||
+        actual!=sizeof(length) || !length) return false;
+    digest.resize(length);
+    // CNG owns the object buffer for the entire lifetime of the hash.
+    return BCryptCreateHash(state.alg,&state.handle,nullptr,0,nullptr,0,0)==0 &&
+           BCryptHashData(state.handle,(PUCHAR)data,(ULONG)len,0)==0 &&
+           BCryptFinishHash(state.handle,digest.data(),length,0)==0;
 }
 
 }  // namespace

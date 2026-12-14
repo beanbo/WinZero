@@ -1,4 +1,5 @@
-#include "winzero/images.h"
+#include "winzero/decoder.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <thread>
@@ -35,6 +36,34 @@ int main() {
         VERIFY(cache.Prepare(key,loader)==image);
     }
     auto stats=cache.Stats();
+    const auto held=a->bgra.size();
+    std::printf("retained_by_client=%zu source_bytes=%u\n",held,4u*4u*4u);
+    wz::ImageDecoder batch;
+    std::vector<uint8_t> png;
+    wz::RgbaImage input{64,64,std::vector<uint8_t>(64*64*4,255),false,true},decoded;
+    VERIFY(wz::EncodePngMemory(input,png));
+    std::vector<double> series[2];
+    for (int pair=0;pair<110;++pair) {
+        for (int j=0;j<2;++j) {
+            int method=(j+pair)%2;
+            auto start=wz::MonotonicSec();
+            bool ok=method ? batch.Decode(png.data(),png.size(),decoded,false) :
+                             wz::DecodeImageMemory(png.data(),png.size(),decoded,false);
+            auto duration=1e6*(wz::MonotonicSec()-start);
+            VERIFY(ok && decoded.bgra==input.bgra);
+            if (pair>=10) series[method].push_back(duration);
+        }
+    }
+    for (int method=0;method<2;++method) {
+        auto& samples=series[method];
+        std::sort(samples.begin(),samples.end());
+        std::printf("WIC %s pairs=%zu p50_us=%.2f p95_us=%.2f\n",method?"batch":"single",
+                    samples.size(),(samples[49]+samples[50])/2,samples[94]);
+    }
+    std::atomic<bool> denied=false;
+    std::jthread wrong([&] {wz::RgbaImage otherImage;denied=!batch.Decode(png.data(),png.size(),otherImage);});
+    wrong.join();
+    VERIFY(denied && !batch.Decode(png.data(),3,decoded,false) && decoded.bgra==input.bgra);
     printf("requests=%zu hits=%zu merged=%zu resident=%zu evicted=%zu peak_work=%zu\n",
            stats.requests,stats.hits,stats.merged,stats.resident,stats.evicted,stats.peak_work);
     VERIFY(stats.hits==200 && loads==200 && stats.evicted && a->bgra.front()==255);

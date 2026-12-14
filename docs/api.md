@@ -1,14 +1,15 @@
 # WinZero 1.0 source contracts
 
-The 1.0.0 source API was approved against the 1.0.0-rc.3 headers on 2026-12-14. The package check compares all 16 installed headers with the reviewed inventory, normalizing line endings and the SDK version string. The package manifest lists all public header hashes. Incompatible changes require a new candidate and a migration note before release. Compatibility is at the C++20 source level with the matching MSVC toolset and static CRT. The five opt-in modules are listed in [modules.txt](../cmake/modules.txt). Compile each public header on its own and after Windows SDK headers. The project generates both tests at build time.
+Version 1.1 keeps the frozen 1.0 interfaces and adds five opt-in headers. The 1.0.0 source API was approved against the 1.0.0-rc.3 headers on 2026-12-14. The package check compares all 16 installed headers with the reviewed inventory, normalizing line endings and the SDK version string. The package manifest lists all public header hashes. Incompatible changes require a new candidate and a migration note before release. Compatibility is at the C++20 source level with the matching MSVC toolset and static CRT. The five opt-in modules are listed in [modules.txt](../cmake/modules.txt). Compile each public header on its own and after Windows SDK headers. The project generates both tests at build time.
 
 | Target or feature | Public headers | Scope |
 |---|---|---|
-| `winzero::base` | `base.h`, `runtime.h`, `version.h` | UTF, clocks, files, CNG, SemVer, task execution, scratch storage, snapshots |
+| `winzero::base` | `base.h`, `runtime.h`, `blocks.h`, `version.h` | UTF, clocks, files, CNG, SemVer, task execution, scratch storage, snapshots |
 | `winzero::core` | `winzero.h`, `platform.h`, `window.h`, `canvas.h`, `ui.h`, `controls.h` | Desktop and two-stage initialization |
+| `winzero::core`, optional headers | `region.h`, `table.h`, `open_request.h` | [Partial windows, virtual tables and typed open requests](log-viewer.md) |
 | `winzero::tray` | `tray.h` | Tray icon and hotkeys |
 | `winzero::settings` | `settings.h` | INI v2, autostart and process statistics |
-| `winzero::images` | `images.h` | WIC decode, PNG, JPEG, scaling and worker cache |
+| `winzero::images` | `images.h`, `decoder.h` | WIC decode, PNG, JPEG, scaling and worker cache |
 | `winzero::net_lan` | `net_lan.h` | HTTP, text WebSocket, QR, local firewall status |
 | `winzero::updater` | `updater.h` | Release announcements and checked manual downloads |
 | Header-only extension | `lazy.h` | Explicit lifetime for function pointers |

@@ -1,0 +1,11 @@
+{
+  "base": "1.0.0",
+  "release": "1.1.0",
+  "added": {
+    "blocks.h": "e457209460521383c541e822b56d3e01fcfb60d6a1a36ee13ad6ece9b8476751",
+    "region.h": "9e238a2efa18c62b0c7b872de8f7cb28f1c60ac36523c2de1b4f4ea1cf68165a",
+    "table.h": "c29fcb2fd78907bff5828e5438d29084b3d901d7e14a8988b45876dfc53d6202",
+    "open_request.h": "f403d59221c1e052175cd54bdd64a57d8f8d68f5058daeef5de8004573a4c1a1",
+    "decoder.h": "68b3716457fd6a5023fe96cafcf489e5cc33680bf459d86f792cb4f964b93a49"
+  }
+}

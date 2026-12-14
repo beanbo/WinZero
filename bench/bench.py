@@ -236,9 +236,53 @@ def compare(first, second, control=False):
     return diff
 
 
+def reports(files):
+    """Two independent files are historical observations even if their pair numbers match."""
+    docs = [json.loads(p.read_bytes()) for p in files]
+    if any(d.get("schema") != 2 or d.get("status") != "ok" for d in docs):
+        raise ValueError("need successful schema 2 reports")
+    left, right = (doc["results"] for doc in docs)
+    if not left or len(left) != len(right):
+        raise ValueError("different result counts")
+    changes = []
+    for a, b in zip(left, right):
+        for key in ("machine", "environment", "scenario"):
+            if a[key] != b[key]:
+                raise ValueError("incompatible " + key)
+        scenario = a["scenario"]
+        group = [a["warm_runs"], b["warm_runs"]]
+        for samples in group:
+            if not samples or [x["pair"] for x in samples] != list(range(len(samples))):
+                raise ValueError("invalid or missing observation")
+            if not scenario["legacy"]:
+                ids = {x["run_id"] for x in samples if x["status"] == "ok"}
+                if len(ids) != len(samples):
+                    raise ValueError("invalid or reused observation")
+        fields = ["wall_ms", "t_content_ms", "job_peak_commit_bytes"]
+        if not scenario["legacy"]:
+            fields.append("working_set_bytes")
+        if scenario["phase2"]:
+            fields += ["ready_ms", "action_ms"]
+        if scenario["hidden"]:
+            fields.append("first_open_ms")
+        stats = {}
+        for key in fields:
+            old, new = (summary([number(r, key) for r in samples]) for samples in group)
+            stats[key] = {"before":old, "after":new, "relative":{p:new[p]/old[p]-1 for p in ("p50","p95")}}
+        imports = {key:{"added":sorted(set(b[key])-set(a[key])),
+                        "removed":sorted(set(a[key])-set(b[key]))} for key in ("imports","delay")}
+        changes.append(dict(files=[a["name"],b["name"]], counts=list(map(len, group)),
+                            delta_bytes=number(b,"exe_bytes")-number(a,"exe_bytes"),
+                            imports=imports, metrics=stats))
+    return dict(schema=1, scope="historical-unpaired", results=changes)
+
+
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="cmd", required=True)
+    history = commands.add_parser("reports", help="Describe changes between saved reports without inferring pairs")
+    history.add_argument("files", nargs=2, type=pathlib.Path)
+    history.add_argument("--out", type=pathlib.Path)
     for name in ("run", "audit", "compare"):
         sub = commands.add_parser(name)
         sub.add_argument("exes", nargs=2 if name == "compare" else "+")
@@ -259,6 +303,14 @@ def main():
             sub.add_argument("--budget-inproc-ms", type=float)
             sub.add_argument("--input", type=pathlib.Path)
     ns = parser.parse_args()
+    if ns.cmd == "reports":
+        text = json.dumps(reports(ns.files), indent=2)
+        if ns.out:
+            ns.out.parent.mkdir(parents=True, exist_ok=True)
+            with ns.out.open("x", encoding="utf-8") as file:
+                file.write(text + "\n")
+        print(text)
+        return 0
     if getattr(ns,"trace",False):
         if ns.legacy or ns.cmd=="compare":
             raise ValueError("trace mode requires a dedicated schema 2 run")
@@ -341,5 +393,5 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, RuntimeError, KeyError, TypeError, ValueError, struct.error) as error:
+    except (OSError, RuntimeError, KeyError, TypeError, AttributeError, ValueError, struct.error) as error:
         sys.exit(f"benchmark failed: {error}")

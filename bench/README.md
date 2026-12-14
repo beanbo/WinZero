@@ -25,6 +25,12 @@ Each output path must be new. For legacy comparisons both sides use the original
 - `working_set_bytes` is a process sample. `job_peak_commit_bytes` is the high-water mark of job commit. `exe_bytes` is the on-disk size. Video memory and physical input-to-photon latency require separate instruments.
 - A comparison alternates AB and BA. Use at least 30 pairs. The output contains raw samples, paired deltas, p50, nearest-rank p95, maxima and p99 for at least 100 observations. A control outside 3% at p50 or 5% at p95 indicates insufficient data. Repeat a threshold signal independently. Record repeatable regressions for review.
 
+## Saved reports and log fixtures
+
+Use `python bench/bench.py reports before.json after.json --out delta.json` for two successful schema 2 reports from matching scenarios, architectures and environments. A historical delta has no paired release verdict. For an acceptance measurement use the original alternating executable comparison.
+
+Use `python bench/logdata.py build/logs` and `python bench/logrun.py build/logs/fixtures.json build/observations.json build/Release/WinZeroLogViewer.exe --runs 30`. A second executable adds alternating pairs. Build the baseline in bench/reference against the installed 1.0.0 SDK. Warm samples, initial samples, row digests, controls, index, first match and completion are separate. See [Log Viewer](../docs/log-viewer.md).
+
 ## Preview
 
 `python bench/realtime.py old.exe new.exe build/frames` launches five pairs at each of two scene sizes. The workload warms for 30 seconds and records 120 seconds. Check object counts, resolution, quality, timing and simulation debt. The reported intervals include swapchain waits. Pass --background to use an unminimized, non-activating render window behind other applications. The renderer records the adapter, driver backend and refresh rate. Inspect the complete series.json, the per-run device reports and CSV files. The command returns a nonzero exit if either frame percentile exceeds the profile limit or if there is debt at the end.

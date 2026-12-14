@@ -77,7 +77,7 @@ def check(folder, expected_sha):
             rejected("header inventory",approved=rewrite(doc))
             doc=dict(original,modules=[])
             rejected("component inventory",approved=rewrite(doc))
-        if tag == "v1.0.0" or tag.startswith("v1.0.0-rc."):
+        if package.release_track(tag) or tag.startswith("v1.1.0-"):
             # An internally consistent manifest must still fail after an unapproved public change.
             with ZipFile(folder/sdk.name) as src, ZipFile(sdk, "w", ZIP_DEFLATED) as dest:
                 for name in src.namelist():
@@ -90,7 +90,7 @@ def check(folder, expected_sha):
             doc["headers"]["base.h"] = new_hash
             doc["files"][sdk.name] = digest(sdk)
             try:
-                package.validate(temp, tag, expected_sha, rewrite(doc), True)
+                package.validate(temp, tag, expected_sha, rewrite(doc), package.release_track(tag))
             except ValueError as exc:
                 if str(exc) != "approved API differs: base.h":
                     raise

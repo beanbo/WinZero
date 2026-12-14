@@ -66,6 +66,25 @@ class HarnessTest(unittest.TestCase):
             for timer in timers:
                 timer.join()
 
+    def test_archives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = [Path(tmp)/name for name in ("a.json", "b.json")]
+            for p in (a,b):
+                subprocess.check_call([sys.executable,bench.__file__,"run",child,"--runs","2","--out",p])
+            result=bench.reports([a,b])
+            self.assertEqual(result["scope"],"historical-unpaired")
+            self.assertIn("working_set_bytes",result["results"][0]["metrics"])
+            for part, key, value in [("environment","dpi",0),("scenario","input","other"),
+                                     ("scenario","phase2",True),("environment","machine","other"),
+                                     ("scenario","legacy",True),("warm_runs",1,0)]:
+                doc=bench.json.loads(a.read_bytes())
+                row=doc["results"][0]
+                if part=="warm_runs": row[part][key]["pair"]=value
+                else: row[part][key]=value
+                b.write_text(bench.json.dumps(doc))
+                with self.assertRaises(ValueError):
+                    bench.reports([a,b])
+
     def test_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "data.json"

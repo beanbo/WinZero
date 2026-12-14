@@ -31,12 +31,11 @@ install(FILES VERSION DESTINATION share/WinZero)
 install(DIRECTORY modules/installer DESTINATION share/WinZero/modules)
 install(FILES LICENSE .gitignore README.md README.ru.md CHANGELOG.md SECURITY.md CONTRIBUTING.md
     AGENT_GUIDE.md DESTINATION share/WinZero)
-install(FILES docs/api.md docs/architecture.md docs/migration.md docs/limits.md docs/recipes.md
-    docs/skill-update.md docs/release.md docs/minimal-startup-2026-12-13.ru.md
-    docs/acceptance-1.0.0-rc.3.ru.md DESTINATION share/WinZero/docs)
-install(FILES bench/baseline-v1.0.json bench/README.md bench/bench.py bench/pe.py bench/realtime.py bench/present.py DESTINATION share/WinZero/bench)
+install(FILES docs/log-viewer.md docs/api.md docs/architecture.md docs/migration.md docs/limits.md docs/recipes.md
+    docs/skill-update.md docs/release.md docs/minimal-startup-2026-12-13.ru.md docs/acceptance-1.0.0-rc.3.ru.md DESTINATION share/WinZero/docs)
+install(FILES bench/baseline-v1.0.json bench/README.md bench/bench.py bench/logrun.py bench/logdata.py bench/pe.py bench/realtime.py bench/present.py DESTINATION share/WinZero/bench)
 install(FILES tests/compat.cmake tests/plugin.cpp tests/desktop.cpp tests/ime_scenario.cpp
     tests/screen_reader.py tests/keyboard.cpp tests/controls_uia.cpp tests/tray_recovery.cpp
     DESTINATION share/WinZero/tests)
-install(DIRECTORY examples/showcase examples/dialogs DESTINATION share/WinZero/examples)
+install(DIRECTORY examples/showcase examples/dialogs examples/log_viewer DESTINATION share/WinZero/examples)
 install(FILES third_party/qrcodegen/qrcodegen.hpp DESTINATION share/WinZero/licenses/qrcodegen)

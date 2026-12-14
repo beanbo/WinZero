@@ -29,6 +29,8 @@ jobs:
           if ($LASTEXITCODE) {throw 'External desktop failed'}
           ctest --test-dir "$outside/Headless/build/$cfg" -C $cfg --output-on-failure --no-tests=error
           if ($LASTEXITCODE) {throw 'External console failed'}
+          ctest --test-dir "$outside/Viewer" -C $cfg --output-on-failure --no-tests=error
+          if ($LASTEXITCODE) {throw 'External log viewer failed'}
           if ($cfg -eq 'Release') {
             python scripts/package.py build/Release $prefix dist --sha $env:GITHUB_SHA
             if ($LASTEXITCODE) {throw 'Package failed'}

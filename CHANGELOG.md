@@ -1,5 +1,13 @@
 # Change log
 
+## 1.1.0-rc.1 — large UTF-8 logs
+
+- Try WinZeroLogViewer to browse a first page during indexing, filter files, reverse row order and keep the selected record across changes. Drop a file on the window or use Ctrl+O.
+- Add an optional virtual table, a retained paint path, typed open requests, cancellable block reads and a reusable image decoder. Existing 1.0 headers remain compatible.
+- Fix the lifetime of the Windows hash object in the SHA-1 and SHA-256 helpers. Rebuild clients that statically link the earlier base library.
+- Compare archived benchmark reports, record actual p95 for prepared text and validate log content independently from window creation.
+- Windows 11 x64, MSVC 2022 and one monitor remain the supported configuration. Installation is manual. Check SHA256SUMS before using the unsigned files.
+
 ## 1.0.0 — Windows 11 x64
 
 - The WinZero SDK supports the C++20 source API with MSVC 2022 and the static CRT. It includes base, Desktop, Headless, tray, images, settings, updater, local networking and a per-user installer with rollback.

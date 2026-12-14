@@ -1,6 +1,11 @@
 {
   "unit": [
     "bench.contract",
+    "api.contract",
+    "data.blocks",
+    "data.hash-owner",
+    "table.viewport",
+    "log.probes",
     "data.roundtrip",
     "update.policy",
     "lan.policy",
@@ -13,6 +18,7 @@
   ],
   "integration": [
     "bench.exit",
+    "log.document",
     "headless.host",
     "desktop.controls",
     "window.instance",
@@ -22,6 +28,10 @@
   ],
   "gui": [
     "desktop.frame",
+    "window.regions",
+    "log.viewer",
+    "table.access",
+    "log.action",
     "desktop.action",
     "desktop.phase",
     "desktop.hidden",

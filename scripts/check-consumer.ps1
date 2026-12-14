@@ -19,6 +19,12 @@ if ($LASTEXITCODE) {throw 'Build failed'}
 & $generate -Name Probe -Dest "$Out/Headless" -Profile Headless -LinkMode package
 & "$Out/Headless/build.ps1" -Config $Config -Prefix $sdkRoot
 
+$viewer = Join-Path $sdkRoot 'share/WinZero/examples/log_viewer'
+& $tools cmake -S $viewer -B "$Out/Viewer" -G Ninja "-DCMAKE_BUILD_TYPE=$Config" "-DCMAKE_PREFIX_PATH=$sdkRoot"
+if ($LASTEXITCODE) {throw 'Log viewer configuration failed'}
+& $tools cmake --build "$Out/Viewer"
+if ($LASTEXITCODE) {throw 'Log viewer build failed'}
+
 $desktopName=if ($Config -eq 'Debug'){'RenamedApp-dbg.exe'}else{'RenamedApp.exe'}
 foreach ($check in @(@("$Out/bin/$desktopName",$desktopName,'1.0.0-rc.1'),
                      @("$Out/Headless/build/$Config/Probe.exe",'Probe.exe','0.1.0'))) {

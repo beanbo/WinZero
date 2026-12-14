@@ -46,10 +46,21 @@ def check_version(path,version,original):
             raise ValueError(f"{field} mismatch in {path.name}")
 
 
+def release_track(tag):
+    return re.fullmatch(r"v1[.](0|1)[.]0(-rc[.][1-9][0-9]*)?", tag) is not None
+
+
 def check_api(sdk, version, modules):
     """Compare the SDK contents to the reviewed interface independently of the submitted manifest."""
     reference = Path(__file__).resolve().parents[1] / "tests" / "api-1.0.json"
     frozen = json.loads(reference.read_bytes())
+    extension = version.startswith("1.1.0")
+    if extension:
+        delta = json.loads(reference.with_name("api-1.1.json").read_bytes())
+        if (delta["release"] != "1.1.0" or delta["base"] != frozen["release"] or
+                set(delta["added"]) & set(frozen["headers"])):
+            raise ValueError("invalid additive API inventory")
+        frozen["headers"].update(delta["added"])
     if modules != frozen["modules"]:
         raise ValueError("component set differs from approved API")
     names = [name for name in sdk.namelist() if name.startswith("include/") and not name.endswith("/")]
@@ -63,6 +74,12 @@ def check_api(sdk, version, modules):
             if body.count(definition) != 1:
                 raise ValueError("unexpected SDK version declaration")
             body = body.replace(definition, b'WINZERO_VERSION_STR "@VERSION@"')
+            if extension:
+                # The only change to an existing header is the generated version.
+                if b"#define WINZERO_VERSION_MINOR 1\n" not in body:
+                    raise ValueError("wrong SDK minor version")
+                body = body.replace(b"#define WINZERO_VERSION_MINOR 1\n",
+                                    b"#define WINZERO_VERSION_MINOR 0\n", 1)
         if hashlib.sha256(body).hexdigest() != digest:
             raise ValueError("approved API differs: " + name)
 
@@ -87,11 +104,13 @@ def validate(folder,tag,sha,manifest_hash,release):
     require(tag=="v"+version and m["commit"]==sha and re.fullmatch("[0-9a-f]{40}",sha),"revision mismatch")
     require(arch in ("x64","arm64") and re.fullmatch(r"[0-9A-Za-z.+-]+",version),"bad platform or version")
     if release:
-        require(re.fullmatch(r"v1[.]0[.]0(-rc[.][1-9][0-9]*)?",tag) and arch=="x64","unapproved release track")
+        require(release_track(tag) and arch=="x64","unapproved release track")
     stem=f"{version}-{arch}"
     archive=f"WinZero-SDK-{stem}.zip"
     expected={f"WinZeroMinimal-{stem}.exe",f"WinZeroShowcase-{stem}.exe",
               f"WinZeroHeadless-{stem}.exe",f"WinZeroShowcase-{stem}-Setup.exe",archive}
+    if version.startswith("1.1.0"):
+        expected.add(f"WinZeroLogViewer-{stem}.exe")
     require(m["schema"]==1 and set(m["files"])==expected and m["trust"]=="manual-only","unexpected package")
     require({p.name for p in folder.iterdir()}==expected|{"SHA256SUMS","manifest.json"},"unexpected contents")
     sums=set()
@@ -129,7 +148,10 @@ def validate(folder,tag,sha,manifest_hash,release):
         for path in ("share/WinZero/LICENSE","share/WinZero/licenses/qrcodegen/qrcodegen.hpp",
                      "include/winzero/window.h","lib/cmake/WinZero/WinZeroConfig.cmake"):
             require(path in files,"missing "+path)
-        if release or "headers" in m:
+        if version.startswith("1.1.0"):
+            for name in ("CMakeLists.txt","main.cpp","probe.h","lane.h","document.h"):
+                require("share/WinZero/examples/log_viewer/"+name in files, "incomplete Log Viewer project")
+        if release or release_track(tag) or version.startswith("1.1.0-") or "headers" in m:
             require(m.get("build")=={"configuration":"Release","platform":"windows","runtime":"static"},
                     "wrong build profile")
             components=["base","core",*sdk.read("share/WinZero/cmake/modules.txt").decode().splitlines()]
@@ -143,7 +165,7 @@ def validate(folder,tag,sha,manifest_hash,release):
             require(m.get("headers")==headers and len(headers)>=16,"public headers differ")
             require(f'WINZERO_VERSION_STR "{version}"' in sdk.read("include/winzero/version.h").decode(),
                     "wrong SDK header version")
-            if release or re.fullmatch(r"1\.0\.0(-rc\.[1-9][0-9]*)?",version):
+            if release_track(tag) or version.startswith("1.1.0-"):
                 check_api(sdk, version, components)
     print("Verified",tag,arch,sha)
 

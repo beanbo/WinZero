@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.25)
+project(WinZeroLogReference VERSION 1.0.0 LANGUAGES CXX RC)
+find_package(WinZero 1.0.0 EXACT CONFIG REQUIRED COMPONENTS core)
+winzero_init_toolchain()
+winzero_add_app(LogReference NAME "Log viewer reference" VERSION "1.0.0" HOT_SOURCES main.cpp)
+target_include_directories(LogReference PRIVATE ../../examples/log_viewer)

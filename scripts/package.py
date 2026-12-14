@@ -70,7 +70,10 @@ def package(build, sdk, out, arch, sha):
             require(not private(path.read_bytes()),f"review local path or secret in {name}")
             z.write(path,name)
     metadata["files"][archive.name]=digest(archive)
-    for name in ("WinZeroMinimal","WinZeroShowcase","WinZeroShowcase-Setup","WinZeroHeadless"):
+    executables = ["WinZeroMinimal","WinZeroShowcase","WinZeroShowcase-Setup","WinZeroHeadless"]
+    if version.startswith("1.1.0"):
+        executables.append("WinZeroLogViewer")
+    for name in executables:
         source=build/(name+".exe")
         pe=audit(source)
         require(pe["machine"]==arch,"architecture mismatch")

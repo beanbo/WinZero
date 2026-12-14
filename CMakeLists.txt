@@ -32,7 +32,7 @@ endif()
 # ==============================================================================
 # Core library (Hot path: /O2) — Window, DirectWrite->GDI Canvas, UI, Platform
 # ==============================================================================
-add_library(winzero_base STATIC core/src/base.cpp core/src/runtime.cpp)
+add_library(winzero_base STATIC core/src/blocks.cpp core/src/base.cpp core/src/runtime.cpp)
 add_library(winzero::base ALIAS winzero_base)
 winzero_apply_compile_options(winzero_base HOT)
 target_include_directories(winzero_base PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/core/include>")
@@ -45,6 +45,8 @@ add_library(winzero_core STATIC
     core/src/canvas.cpp
     core/src/ui.cpp
     core/src/window.cpp
+    core/src/region.cpp
+    core/src/table.cpp
     core/src/accessibility.cpp
     core/src/dialogs.cpp
 )
@@ -92,7 +94,13 @@ if(MSVC)
 endif()
 
 # 2. images — Delay-loaded WIC image decode/encode + CPU area/bilinear resize
+# Keep WIC glue small and compile just the verified area/bilinear loops for speed.
+add_library(winzero_resize OBJECT ${_optional} modules/images/src/resize.cpp)
+winzero_apply_compile_options(winzero_resize HOT)
+target_link_libraries(winzero_resize PRIVATE winzero::core)
+target_include_directories(winzero_resize PRIVATE modules/images/include)
 add_library(winzero_images STATIC ${_optional}
+    $<TARGET_OBJECTS:winzero_resize>
     modules/images/src/images.cpp
     modules/images/src/preview.cpp
 )
@@ -174,6 +182,8 @@ if(WINZERO_BUILD_EXAMPLES)
         winzero_add_realtime(WinZeroRealtime templates/realtime/main.cpp VERSION "${WINZERO_SEMVER}")
         target_include_directories(WinZeroRealtime PRIVATE templates/headless)
     endif()
+    winzero_add_app(WinZeroLogViewer NAME "Log viewer" VERSION "${WINZERO_SEMVER}"
+        HOT_SOURCES examples/log_viewer/main.cpp MODULES images)
     winzero_add_app(WinZeroDialogs VERSION "${WINZERO_SEMVER}" HOT_SOURCES examples/dialogs/main.cpp)
     winzero_add_app(WinZeroMinimal
         NAME "WinZeroMinimal"

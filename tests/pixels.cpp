@@ -51,6 +51,28 @@ int main(int argc,char**) {
     c.Begin(); c.Clear(0); c.DrawTextLayout(layout,0,0,0xffffff); c.End();
     VERIFY(c.ContentPixels()>10);
     again->Release(); layout->Release();
+    for (const auto& text:{std::wstring(L"עברית • العربية 12"),std::wstring(L"Москва 東京 😀"),
+                            std::wstring(120,L'W')+L"…"}) {
+        for (float width:{149.f,150.f}) {
+            wz::Canvas::Style choice{15};
+            choice.wrap=true;
+            auto* hot=c.Layout(text,width,240,choice,true);
+            auto* ref=c.Layout(text,width,240,choice,false);
+            VERIFY(hot && ref);
+            DWRITE_TEXT_METRICS a{},b{};
+            VERIFY(SUCCEEDED(hot->GetMetrics(&a)) && SUCCEEDED(ref->GetMetrics(&b)));
+            VERIFY(a.width==b.width && a.height==b.height && a.lineCount==b.lineCount);
+            for (float x:{0.f,22.f,148.f}) {
+                DWRITE_HIT_TEST_METRICS at{},bt{};
+                BOOL ax{},ay{},bx{},by{};
+                VERIFY(SUCCEEDED(hot->HitTestPoint(x,9,&ax,&ay,&at)));
+                VERIFY(SUCCEEDED(ref->HitTestPoint(x,9,&bx,&by,&bt)));
+                VERIFY(ax==bx && ay==by && at.textPosition==bt.textPosition &&
+                       at.length==bt.length && at.bidiLevel==bt.bidiLevel);
+            }
+            hot->Release();ref->Release();
+        }
+    }
     std::vector<uint8_t> png,jpeg;
     wz::RgbaImage straight{2,1,{255,255,255,128,17,28,30,255},false}, decoded;
     VERIFY(wz::EncodePngMemory(straight,png) && wz::DecodeImageMemory(png.data(),png.size(),decoded,false));
@@ -110,8 +132,11 @@ int main(int argc,char**) {
                 for (int y=0;y<800;++y) VERIFY(!memcmp(&baseline[y*1600],c.Scanline(y),1600*4));
             }
         }
+        for (size_t pair=0;pair<hot.size();++pair)
+            printf("pair=%zu hot_ms=%.6f cold_ms=%.6f\n",pair,hot[pair],cold[pair]);
         std::sort(hot.begin(),hot.end()); std::sort(cold.begin(),cold.end());
-        printf("240 labels cached %.3f ms uncached %.3f ms\n",hot[30],cold[30]);
+        printf("240 labels median_ms %.4f / %.4f p95_ms %.4f / %.4f gain_pct %.3f\n",
+               (hot[29]+hot[30])*.5,(cold[29]+cold[30])*.5,hot[56],cold[56],100*(1-hot[56]/cold[56]));
     }
     for (float scale : {1.f,1.25f,1.5f,2.f}) {
         const int w=large ? 3440 : 320,h=large ? 1440 : 248;

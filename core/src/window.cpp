@@ -598,7 +598,11 @@ LRESULT CALLBACK AppWindow::WndProcStatic(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 
 LRESULT AppWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
     LRESULT customRes = 0;
-    if (msg != WM_DESTROY && OnCustomMessage(msg, wp, lp, customRes)) return customRes;
+    if (msg != WM_DESTROY && OnCustomMessage(msg, wp, lp, customRes)) {
+        if (msg==WM_PAINT && hwnd_ && after_first_frame_done_ && opts_.accessible_controls && !quitting_)
+            SyncControls();
+        return customRes;
+    }
 
     switch (msg) {
         case WM_ERASEBKGND:
