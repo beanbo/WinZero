@@ -44,10 +44,16 @@ def check_private(path, label):
         ascii_prefix = prefix.encode()
         if ascii_prefix not in data:
             continue
-        if (not archive or
-                any(prefix.encode(encoding) in raw for encoding in
-                    ("ascii", "utf-16le", "utf-16be", "utf-32le", "utf-32be")) or
-                re.search(re.escape(ascii_prefix)+rb"[a-z0-9_]{20,}", data)):
+        if not archive or any(prefix.encode(encoding) in raw for encoding in
+                              ("ascii", "utf-16le", "utf-16be", "utf-32le", "utf-32be")):
+            raise ValueError(f"token prefix in {label}")
+        # MSVC 14.44 emits this pair of fields immediately before a complete
+        # STL name. Preserve that boundary only in the mixed-width heuristic.
+        # The original bytes above and all other markers are still checked.
+        fields = b"g\0\0ho\0\0"
+        symbol = b"_convert_decimal_string_to_floating_type\0"
+        separated = raw.replace(fields + symbol, fields + b"!" + symbol)
+        if re.search(re.escape(ascii_prefix)+rb"[a-z0-9_]{20,}", separated.replace(b"\0", b"")):
             raise ValueError(f"token prefix in {label}")
 
 

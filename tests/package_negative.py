@@ -39,13 +39,30 @@ def check_privacy():
                         raise AssertionError("diagnostic disclosed matched bytes") from exc
                 else:
                     raise AssertionError("missing marker in "+encoding)
-        lib.write_bytes(magic+b"gh\0p_"+b"x"*36)
+        # In a local MSVC library the NUL-terminated STL identifier follows two
+        # binary values. Only the heuristic that flattens NULs sees a prefix.
+        fields = b"g\0\0ho\0\0"
+        symbol = b"_Convert_decimal_string_to_floating_type\0"
+        record = fields + symbol
+        lib.write_bytes(magic + record)
+        packer.check_private(lib,lib.name)
+        for marker in (b"gh\0p_"+b"x"*36, fields+b"_"+b"x"*36,
+                       fields+symbol[:-1]+b"x\0", b"gho"+symbol,
+                       record+b"gh\0o_"+b"x"*36, record+b"ghp_TEST",
+                       record+"ghu_TEST".encode("utf-16le")):
+            lib.write_bytes(magic+marker)
+            try:
+                packer.check_private(lib,lib.name)
+            except ValueError:
+                continue
+            raise AssertionError("a second or different marker was accepted")
+        lib.write_bytes(record)
         try:
             packer.check_private(lib,lib.name)
         except ValueError:
             pass
         else:
-            raise AssertionError("long split token-shaped text was accepted")
+            raise AssertionError("COFF handling was applied to plain data")
         print("privacy controls passed")
 
 
