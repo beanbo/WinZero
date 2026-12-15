@@ -1,21 +1,14 @@
 # Change log
 
-## 1.1.0-rc.3 — thumbnail updates
+## 1.1.0 — Log Viewer and large documents
 
-- Refresh the shared canvas beneath native table rows when the thumbnail column changes. This keeps previews visible after scrolling, filtering and sorting.
-- Check partial painting behind a visible list against the expected pixel and frame count.
+- Open UTF-8 logs and scroll through the first page while the index builds. Filter with Ctrl+F, reverse the order with F4 and retain the original line ID across both operations.
+- Add optional virtual tables, retained painting, cancellable block reads, typed file-open requests and a reusable image decoder. Existing 1.0 client sources keep their public headers.
+- Restore the complete index after clearing an early search. Keep thumbnails visible after scrolling, filtering and sorting.
+- Fix the lifetime of hash objects used for SHA-1 and SHA-256. Rebuild applications that statically link the earlier base library.
+- Compare saved benchmark reports and check the first visible row and first scroll independently of window creation.
 
-## 1.1.0-rc.2 — log search and recovery
-
-- Restore the complete document when a search supersedes initial indexing. Verify filtering before indexing completes, clearing a reversed result and repeating the search.
-
-## 1.1.0-rc.1 — superseded development candidate
-
-- Try WinZeroLogViewer to browse a first page during indexing, filter files, reverse row order and keep the selected record across changes. Drop a file on the window or use Ctrl+O.
-- Add an optional virtual table, a retained paint path, typed open requests, cancellable block reads and a reusable image decoder. Existing 1.0 headers remain compatible.
-- Fix the lifetime of the Windows hash object in the SHA-1 and SHA-256 helpers. Rebuild clients that statically link the earlier base library.
-- Compare archived benchmark reports, record actual p95 for prepared text and validate log content independently from window creation.
-- Windows 11 x64, MSVC 2022 and one monitor remain the supported configuration. Installation is manual. Check SHA256SUMS before using the unsigned files.
+Windows 11 x64, MSVC 2022 and one monitor remain the supported configuration. Realtime remains in Preview. Installation is manual. Check SHA256SUMS before using the unsigned files.
 
 ## 1.0.0 — Windows 11 x64
 
