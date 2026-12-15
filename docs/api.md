@@ -1,6 +1,6 @@
-# WinZero 1.0 source contracts
+# WinZero 1.1 source contracts
 
-Version 1.1 keeps the frozen 1.0 interfaces and adds five opt-in headers. The 1.0.0 source API was approved against the 1.0.0-rc.3 headers on 2026-12-14. The package check compares all 16 installed headers with the reviewed inventory, normalizing line endings and the SDK version string. The package manifest lists all public header hashes. Incompatible changes require a new candidate and a migration note before release. Compatibility is at the C++20 source level with the matching MSVC toolset and static CRT. The five opt-in modules are listed in [modules.txt](../cmake/modules.txt). Compile each public header on its own and after Windows SDK headers. The project generates both tests at build time.
+The 1.1 source API was approved on 2026-12-15 against the v1.1.0-rc.3 headers. It keeps the 16 headers approved for 1.0 on 2026-12-14 and adds five opt-in headers. The package check verifies all 21 installed headers against the 1.0 inventory and the 1.1 additions. It normalizes line endings and verifies the generated version fields separately. The package manifest lists all public header hashes. Incompatible changes require a new candidate and a migration note before release. Compatibility is at the C++20 source level with the matching MSVC toolset and static CRT. The five opt-in modules are listed in [modules.txt](../cmake/modules.txt). Compile each public header on its own and after Windows SDK headers. The project generates both tests at build time.
 
 | Target or feature | Public headers | Scope |
 |---|---|---|

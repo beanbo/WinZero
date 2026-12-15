@@ -97,6 +97,21 @@ public:
         }
         return true;
     }
+    bool DispatchPending() {
+        // The large test spends tens of seconds inside one timer callback.
+        // Keep dispatching between measurements so Windows can repaint the window.
+        MSG msg{};
+        for (int i=0;i<64 && PeekMessageW(&msg,nullptr,0,0,PM_REMOVE);++i) {
+            if (msg.message==WM_QUIT) {
+                PostQuitMessage(static_cast<int>(msg.wParam));
+                return false;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+            if (!Handle() || IsQuitRequested()) return false;
+        }
+        return true;
+    }
     bool RunChecks() {
         for (UINT dpi:{96u,120u,144u,192u}) {
             RECT bounds{};
@@ -118,14 +133,20 @@ public:
             int n=large?1000:16;
             auto before=PartialFrames();
             for(int i=0;i<n;++i) {
+                if (large && i%4==0 && !DispatchPending()) return false;
                 int shift=(i%16<8 ? 2 : -2);
                 first_+=shift;
                 if (!table_.Show(source_,first_,80,1)) return false;
                 if (i%113==112) ++revision_;
+                const auto frames=PartialFrames()+FullFrames();
                 const auto t=wz::MonotonicSec();
                 ScrollRegion(-24.*shift);
                 if (GetUpdateRect(Handle(),nullptr,FALSE)) UpdateWindow(Handle());
                 partial.push_back((wz::MonotonicSec()-t)*1000);
+                if (frames==PartialFrames()+FullFrames()) {
+                    std::fprintf(stderr,"no paint for frame %d, hung=%d\n",i,IsHungAppWindow(Handle()));
+                    return false;
+                }
                 if (!Compare()) return false;
                 full.push_back(paint_);
                 if (!GetUi().HandleClick(14,72) || clicked_!=first_) return false;

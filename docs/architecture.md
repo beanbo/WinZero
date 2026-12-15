@@ -29,7 +29,7 @@ Stage into an isolated slot and verify the whole file set and hidden launch prob
 
 ## Candidate boundaries
 
-The proposed 1.0 source surface and cancellation contracts are listed in [API](api.md). A change in that surface after candidate review needs a compatibility decision, a new candidate and new measurements. Realtime remains an optional Preview. Inno is a template example. The supported Windows 11 x64 Setup uses the same slot ownership model for both the Start menu and an optional desktop shortcut. It verifies the staged program again in its destination directory. A short lock may defer promotion by up to two seconds. A persistent lock aborts activation.
+The approved 1.1 source API and cancellation contracts are listed in [API](api.md). A change in that surface after candidate review needs a compatibility decision, a new candidate and new measurements. Realtime remains an optional Preview. Inno is a template example. The supported Windows 11 x64 Setup uses the same slot ownership model for both the Start menu and an optional desktop shortcut. It verifies the staged program again in its destination directory. A short lock may defer promotion by up to two seconds. A persistent lock aborts activation.
 
 The release manifest lists the installed public header hashes and static libraries. Distribution is manual. Check the trusted tag and all approval inputs before any public draft. A local kit does not prove that the repository environment has been protected.
 

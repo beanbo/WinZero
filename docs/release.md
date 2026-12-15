@@ -1,6 +1,6 @@
 # Release rehearsal
 
-The 1.1 candidate adds five separately inventoried headers to the 1.0 source API approved against RC3. The 1.0 and 1.1 release tracks admit x64 final builds and numbered RCs. The log viewer is an additional standalone example in 1.1. Validate the final tagged files under their own version, checksums and workflow run. The CI definition and the release-draft workflow have separate permissions. Workflow files alone do not configure a protected environment.
+The 1.1 source API was approved against v1.1.0-rc.3 on 2026-12-15. It adds five separately inventoried headers to the 1.0 contract. The 1.0 and 1.1 release tracks admit x64 final builds and numbered RCs. The log viewer is an additional standalone example in 1.1. Validate the final tagged files under their own version, checksums and workflow run. The CI definition and the release-draft workflow have separate permissions. Workflow files alone do not configure a protected environment.
 
 ## Build and independent checks
 
