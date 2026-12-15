@@ -17,7 +17,7 @@ class Test final : public wz::RegionWindow {
     wz::Canvas reference_;
     uint64_t revision_=1;
     size_t first_=10000,clicked_=0;
-    bool caret_=false;
+    bool caret_=false,thumbnail_=false;
     double paint_=0;
 public:
     bool ok=false,large=false;
@@ -40,7 +40,10 @@ public:
         table_.Draw(c,r,32,GetTheme());
         paint_=(wz::MonotonicSec()-start)*1000;
     }
-    void PaintArea(wz::Canvas& c,const RECT& r) override { Draw(c,r); }
+    void PaintArea(wz::Canvas& c,const RECT& r) override {
+        Draw(c,r);
+        if (thumbnail_) c.FillRect(12,68,28,84,0x24ad82);
+    }
     void VisibleHits(wz::UiContext& ui) override {
         ui.AddHit(2,64,100,88,"first",[this,id=first_]{clicked_=id;});
     }
@@ -67,6 +70,32 @@ public:
         KillTimer(Handle(),510);
         ok=RunChecks();
         RequestQuit();
+    }
+    bool CheckChildDamage() {
+        // The visible list paints from the parent canvas. Its entire rectangle is
+        // excluded from the parent DC by WS_CLIPCHILDREN.
+        if (!table_.Attach(Handle(),403)) return false;
+        Invalidate();
+        UpdateWindow(Handle());
+        auto child=table_.Peer();
+        if (!IsWindowVisible(child)) return false;
+        // SetWindowPos on first attachment may have exposed a strip.
+        UpdateWindow(Handle());
+        UpdateWindow(child);
+        if (GetUpdateRect(Handle(),nullptr,FALSE)) return false;
+        auto& canvas=GetCanvas();
+        const auto scale=DpiScale();
+        const auto x=std::lround(20*scale),y=std::lround(76*scale);
+        if (canvas.Scanline(y)[x]==0x24ad82) return false;
+        const auto count=PartialFrames();
+        thumbnail_=true;
+        InvalidateRegion({0,std::lround(64*scale),std::lround(80*scale),std::lround(88*scale)});
+        UpdateWindow(Handle());
+        if (PartialFrames()!=count+1 || canvas.Scanline(y)[x]!=0x24ad82) {
+            std::fprintf(stderr,"missing partial thumbnail under child at %ld,%ld\n",x,y);
+            return false;
+        }
+        return true;
     }
     bool RunChecks() {
         for (UINT dpi:{96u,120u,144u,192u}) {
@@ -114,7 +143,7 @@ public:
             std::printf("scale %.2f frames %d partial %llu paint_and_present_p95_ms %.3f full_draw_p95_ms %.3f\n",
                         canvas.Scale(),n,PartialFrames()-before,partial[pos],full[pos]);
         }
-        return true;
+        return large || CheckChildDamage();
     }
 };
 

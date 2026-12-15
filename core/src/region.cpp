@@ -94,13 +94,18 @@ bool RegionWindow::OnCustomMessage(UINT msg,WPARAM wp,LPARAM lp,LRESULT& out) {
     if (delta) {
         const auto& changed=frame_.Damage(c,key_,delta,FixedOverlayPx());
         for (auto r:changed) draw(r);
-    } else draw(ps.rcPaint);
+    } else {
+        // BeginPaint may clip a child window out of rcPaint. Retained controls
+        // still need the original dirty pixels in the shared canvas.
+        draw(update);
+    }
     // Rebuild visible handles even if only half of a row was damaged.
     ui.BeginFrame(c.WidthDip(),c.HeightDip());
     VisibleHits(ui);
     c.End();
     const auto& r=ps.rcPaint;
-    bool ok=BitBlt(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,c.MemoryDc(),r.left,r.top,SRCCOPY)!=FALSE;
+    bool ok=IsRectEmpty(&r) ||
+        BitBlt(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,c.MemoryDc(),r.left,r.top,SRCCOPY)!=FALSE;
     EndPaint(Handle(),&ps);
     painting_=false;
     if (ok) ++partial_;

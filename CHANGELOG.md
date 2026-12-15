@@ -1,5 +1,10 @@
 # Change log
 
+## 1.1.0-rc.3 — thumbnail updates
+
+- Refresh the shared canvas beneath native table rows when the thumbnail column changes. This keeps previews visible after scrolling, filtering and sorting.
+- Check partial painting behind a visible list against the expected pixel and frame count.
+
 ## 1.1.0-rc.2 — log search and recovery
 
 - Restore the complete document when a search supersedes initial indexing. Verify filtering before indexing completes, clearing a reversed result and repeating the search.
