@@ -72,6 +72,9 @@ def package(build, sdk, out, arch, sha):
     metadata = dict(schema=1,commit=sha,version=version,arch=arch,modules=components,files={},
                     trust="manual-only",third_party=[dict(name="Nayuki qrcodegen",license="MIT",
                     source_sha256=digest(ROOT/"third_party/qrcodegen/qrcodegen.cpp"))])
+    if (sdk/"share/WinZero/licenses/boost/LICENSE_1_0.txt").is_file():
+        metadata["third_party"].append(dict(name="Boost.Unordered",version="1.88.0",license="BSL-1.0",
+            source_sha256="46d9d2c06637b219270877c9e16155cbd015b6dc84349af064c088e9b5b12f7b"))
     headers = sorted((sdk/"include/winzero").glob("*.h"))
     public = sorted(list((ROOT/"core/include/winzero").glob("*.h"))+
                     list((ROOT/"modules").glob("*/include/winzero/*.h")))
@@ -95,7 +98,7 @@ def package(build, sdk, out, arch, sha):
             z.write(path,name)
     metadata["files"][archive.name]=digest(archive)
     executables = ["WinZeroMinimal","WinZeroShowcase","WinZeroShowcase-Setup","WinZeroHeadless"]
-    if version.startswith("1.1.0"):
+    if version.split("-", 1)[0] in ("1.1.0", "1.2.0"):
         executables.append("WinZeroLogViewer")
     for name in executables:
         source=build/(name+".exe")

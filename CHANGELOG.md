@@ -1,5 +1,13 @@
 # Change log
 
+## 1.2.0 — C++23 implementation and responsive document processing
+
+- Keep the 21 C++20 public headers and ship ordinary COFF libraries separately from the Clang LTO application build.
+- Index complete UTF-8 lines in the read buffer, retain split lines, and report distinct read, cancellation and encoding failures.
+- Use the completed index when measuring repeated search and verify the first displayed match. Historical 1.1 timings include a second indexing pass.
+- Reuse horizontal sample coordinates when scaling BGRA images. Check visible IDs with optional Boost.Unordered or a sorted vector.
+- Release superseded worker captures outside the queue lock and clean up interrupted manual downloads.
+
 ## 1.1.0 — Log Viewer and large documents
 
 - Open UTF-8 logs and scroll through the first page while the index builds. Filter with Ctrl+F, reverse the order with F4 and retain the original line ID across both operations.

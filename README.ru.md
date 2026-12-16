@@ -4,7 +4,9 @@
 
 WinZero — набор библиотек C++20 для Windows 11. Desktop выводит первый кадр через DirectWrite и GDI в буфер на CPU. Консольная программа может использовать те же функции времени, файлов и задач без оконной библиотеки. Пример с SDL3 и Direct3D 12 имеет статус Preview. Поддерживаемая конфигурация — один монитор. Перенос между экранами с разным DPI остаётся экспериментальным. Обновления устанавливаются вручную после сверки SHA-256.
 
-**WinZero 1.1.0.** Основная конфигурация — Windows 11 x64 и Visual Studio 2022 с компонентами разработки классических приложений на C++, CMake и Ninja. Для скриптов нужны PowerShell 7 и Python 3.10 или новее. Для сохранения снимков окон дополнительно нужен Pillow.
+**WinZero 1.2** использует C++23 для реализации и сохраняет совместимость 21 заголовка с C++20. Для Windows 11 x64 нужны Visual Studio 2022 17.14 с разработкой классических приложений на C++, CMake, Ninja, PowerShell 7 и Python 3.10 или новее. Для подключения готового SDK достаточно MSVC, без LLVM и Boost. [Переход с 1.1](docs/migration.md).
+
+В профиле выпуска используются clang-cl и LLD 23.1.7 с Microsoft STL 14.44. Укажите в `WINZERO_LLVM_BIN` папку bin LLVM, а в `WINZERO_BOOST_ROOT` каталог исходников Boost 1.88.0. С Boost таблица проверяет номера строк в плоском хеш-множестве, без него — в отсортированном массиве. Чтобы загрузить оба комплекта со сверкой SHA-256, один раз выполните `./tools/prepare-dependencies.ps1` в текущем сеансе PowerShell с 7-Zip и CMake в PATH. Для автономной сборки на MSVC используйте `./build.ps1 -Toolchain MSVC` с режимом C++23 Preview.
 
 ## Просмотрщик журналов
 
@@ -13,7 +15,7 @@ WinZero — набор библиотек C++20 для Windows 11. Desktop вы�
 ```powershell
 ./build.ps1 -Config Release
 python bench/logdata.py build/log-demo
-./build/Release/WinZeroLogViewer.exe build/log-demo/million.log
+./build/Clang/Release/WinZeroLogViewer.exe build/log-demo/million.log
 ```
 
 ## Создание приложения
@@ -32,10 +34,11 @@ python bench/bench.py run ../Reader/build/Release/Reader.exe --runs 10 --phase2
 
 ```powershell
 ./build.ps1 -Config Release
-./tools/msvc.cmd python tests/verify.py build/Release --config Release
+./tools/msvc.cmd python tests/verify.py build/Clang/Release --config Release
 ./build.ps1 -Config Debug
-./tools/msvc.cmd python tests/verify.py build/Debug --config Debug
-./tools/msvc.cmd cmake --install build/Release --prefix build/sdk
+./tools/msvc.cmd python tests/verify.py build/Clang/Debug --config Debug
+./build.ps1 -Config Release -Sdk
+./tools/msvc.cmd cmake --install build/ClangSdk/Release --prefix build/sdk
 ```
 
 Для GUI нужен интерактивный сеанс Windows. Проверки включают отказы стенда, остановку под нагрузкой, сравнение пикселей и содержимого Setup. Установку для текущего пользователя проверяют отдельно на изолированной VM. См. [порядок приёмки](docs/release.md).

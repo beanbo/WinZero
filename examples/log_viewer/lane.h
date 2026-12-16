@@ -9,18 +9,19 @@ namespace viewer {
 // One worker per independent blocking operation. A new demand supersedes queued work.
 // Stop callbacks are invoked outside the lock. The window owns the actual jthreads.
 class Lane {
-    using Work=std::function<void(std::stop_token)>;
+    using Work=std::move_only_function<void(std::stop_token)>;
     std::condition_variable_any wake_;
     std::mutex guard_;
     Work pending_;
     std::stop_source current_;
 public:
     void Submit(Work work) {
-        std::stop_source previous;
+        std::stop_source previous(std::nostopstate);
         {
             std::lock_guard lock(guard_);
             previous=std::exchange(current_,std::stop_source{});
-            pending_=std::move(work);
+            // Destroy the superseded captures after releasing guard_. They can re-enter Submit.
+            pending_.swap(work);
         }
         previous.request_stop();
         wake_.notify_one();

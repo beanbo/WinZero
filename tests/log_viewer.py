@@ -106,6 +106,7 @@ class Client:
 
 def exercise(exe,folder,fixtures):
     info=fixtures['files']['million.log']
+    info['bytes']=(folder/'million.log').stat().st_size
     path=folder/'million.log'
     result=logrun.run(exe,path,info,500)
     assert result['line_ms']<=result['scroll_ms']<result['index_ms']<=result['search_ms']

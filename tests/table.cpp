@@ -4,7 +4,7 @@
 
 struct Source final : wz::RowSource {
     size_t count=1000000,reads=0;
-    bool reverse=false,invalid=false;
+    bool reverse=false,invalid=false,duplicate=false,shrink=false;
     size_t Count() const override { return count; }
     std::optional<size_t> Find(uint64_t id) const override {
         if (id>=count) return {};
@@ -12,6 +12,8 @@ struct Source final : wz::RowSource {
     }
     wz::Row Read(size_t i,std::stop_token) override {
         ++reads;
+        if (shrink) { --count;shrink=false; }
+        if (duplicate) i=0;
         return {reverse?count-1-i:i,invalid ? -1.f : (i%2 ? 20.f : 36.f),"repeat\ttext"};
     }
 };
@@ -42,6 +44,13 @@ int main() {
     source.invalid=true;
     CHECK(!table.Show(source,40,80,2) && table.Visible(0)->id==70000);
     source.invalid=false;
+    source.duplicate=true;
+    CHECK(!table.Show(source,40,80,2) && table.Visible(0)->id==70000);
+    source.duplicate=false;
+    source.shrink=true;
+    CHECK(!table.Show(source,40,80,2) && table.Visible(0)->id==70000);
+    ++source.count;
+    CHECK(!table.Show(source,40,65537,2) && table.Visible(0)->id==70000);
     std::stop_source stop;
     stop.request_stop();
     CHECK(!table.Show(source,55,80,3,stop.get_token()) && table.Visible(0)->id==70000);

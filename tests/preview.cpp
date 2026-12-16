@@ -67,4 +67,41 @@ int main() {
     printf("requests=%zu hits=%zu merged=%zu resident=%zu evicted=%zu peak_work=%zu\n",
            stats.requests,stats.hits,stats.merged,stats.resident,stats.evicted,stats.peak_work);
     VERIFY(stats.hits==200 && loads==200 && stats.evicted && a->bgra.front()==255);
+    // A failed producer must release every waiter and permit a fresh load for the key.
+    wz::PreviewCache retry;
+    std::latch entered(1),release(1);
+    std::atomic<bool> threw{},woke{};
+    auto broken=[&](std::stop_token)->wz::RgbaImage {
+        entered.count_down(); release.wait(); throw std::runtime_error("loader failed");
+    };
+    std::jthread producer([&]{
+        try { retry.Prepare(key,broken); } catch(const std::runtime_error&) { threw=true; }
+    });
+    entered.wait();
+    std::jthread waiting([&]{ woke=!retry.Prepare(key,loader); });
+    for(int i=0;i<1000 && !retry.Stats().merged;++i) Sleep(1);
+    release.count_down();
+    producer.join();
+    waiting.join();
+    VERIFY(threw && woke && retry.Stats().merged==1 && retry.Prepare(key,loader));
+    ++key.revision;
+    std::stop_source owner;
+    VERIFY(!retry.Prepare(key,[&](std::stop_token token) {
+        owner.request_stop(); return loader(token);
+    },owner.get_token()));
+    VERIFY(retry.Prepare(key,loader));
+    ++key.revision;
+    std::latch busy(1),resume(1);
+    std::stop_source waiter;
+    std::jthread leader([&]{ a=retry.Prepare(key,[&](std::stop_token t) {
+        busy.count_down();resume.wait();return loader(t);
+    }); });
+    busy.wait();
+    std::jthread follower([&]{ b=retry.Prepare(key,loader,waiter.get_token()); });
+    for(int i=0;i<1000 && retry.Stats().merged<2;++i) Sleep(1);
+    waiter.request_stop();
+    follower.join();
+    resume.count_down();
+    leader.join();
+    VERIFY(a && !b && retry.Stats().merged==2 && retry.Prepare(key,loader)==a);
 }

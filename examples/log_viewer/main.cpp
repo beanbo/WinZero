@@ -123,12 +123,12 @@ class Viewer final : public wz::RegionWindow {
             auto preview=std::make_shared<Index>();
             preview->file=std::make_shared<wz::BlockReader>(wz::Utf8ToWide(path));
             Page data;
-            auto error=Build(*preview,stop,PageRows);
-            if (error.empty()) error=LoadPage(data,preview,0,false,stop);
+            auto result=Build(*preview,stop,PageRows);
+            if (result) result=LoadPage(data,preview,0,false,stop);
             if (stop.stop_requested()) return;
-            send([this,gen,data=std::move(data),preview,error]() mutable {
+            send([this,gen,data=std::move(data),preview,result]() mutable {
                 if (gen!=generation_) { ++stale_;return; }
-                if (!error.empty()) { Fail(error); return; }
+                if (!result) { Fail(result.error().Message()); return; }
                 page_=std::move(data);
                 index_=preview;
                 if (!Present(0,true)) {Fail("Page could not be shown");return;}
@@ -169,32 +169,38 @@ class Viewer final : public wz::RegionWindow {
                 wait.wait_for(lock,stop,std::chrono::milliseconds(delay),[]{return false;});
             }
             if (stop.stop_requested()) return;
+            const double startedAt=wz::MonotonicSec();
             auto next=std::make_shared<Index>();
             next->file=source;
             double firstMatchTime=0;
-            std::string error;
-            if (complete && !query.empty()) error=Filter(*next,complete,query,stop,firstMatchTime);
-            else if (!complete) error=Build(*next,stop,SIZE_MAX,query,&firstMatchTime);
-            else if (!source->Current()) error="File changed. Reopen to refresh.";
+            Result result;
+            if (complete && !query.empty()) result=Filter(*next,complete,query,stop,firstMatchTime);
+            else if (!complete) result=Build(*next,stop,SIZE_MAX,query,&firstMatchTime);
+            else if (!source->Current()) result=Failed(Problem::Changed);
             std::shared_ptr<const Index> output=(complete && query.empty()) ? complete : next;
             std::string last;
-            if (error.empty() && output->Count() && probe.enabled && !output->filtered) {
+            if (result && output->Count() && probe.enabled && !output->filtered) {
                 Page end;
-                error=LoadPage(end,output,output->Count()-1,false,stop,1);
-                if (error.empty()) last=end.content.front();
+                result=LoadPage(end,output,output->Count()-1,false,stop,1);
+                if (result) last=end.content.front();
             }
             if (stop.stop_requested()) return;
-            send([this,next=output,gen,serial,error,last,firstMatchTime] {
+            const double finishedAt=wz::MonotonicSec();
+            send([this,next=output,gen,serial,result,last,firstMatchTime,startedAt,finishedAt] {
                 if (gen!=generation_ || serial!=indexSerial_) { ++stale_;return; }
-                if (!error.empty()) { Fail(error);return; }
+                if (!result) { Fail(result.error().Message());return; }
                 if (probe.enabled && !next->filtered) {
-                    probe.Indexed(next->Count(),last);
+                    probe.Indexed(next->Count(),last,(finishedAt-startedAt)*1000);
+                    // The next query must see the completed index, just like an interactive search.
+                    index_=next;
                     IndexFile("needle");
                     return;
                 }
                 if (probe.enabled) {
-                    probe.Finish(next->matches.empty()?0:next->matches.front(),firstMatchTime,next->matches.size());
-                    return;
+                    if (next->matches.empty() || !next->source) { Fail("No search results");return; }
+                    probe.Matched(next->matches.front(),firstMatchTime,next->matches.size(),
+                        next->io.bytes+next->source->io.bytes,next->io.reads+next->source->io.reads,next->Bytes(),
+                        (finishedAt-startedAt)*1000,finishedAt);
                 }
                 auto anchor=table_.Visible(0);
                 auto first=anchor ? next->Find(anchor->id,reverse_) : std::nullopt;
@@ -241,13 +247,19 @@ class Viewer final : public wz::RegionWindow {
         const auto begin=first-std::min<size_t>(32,first);
         pages_.Submit([this,send,req,first,begin,rev=reverse_,source=index_](std::stop_token stop) {
             Page data;
-            auto error=LoadPage(data,source,begin,rev,stop);
+            auto result=LoadPage(data,source,begin,rev,stop);
             if (stop.stop_requested()) return;
-            send([this,data=std::move(data),error,req,first]() mutable {
+            send([this,data=std::move(data),result,req,first]() mutable {
                 if (req!=request_) { ++stale_;return; }
-                if (!error.empty()) { Fail(error);return; }
+                if (!result) { Fail(result.error().Message());return; }
                 page_=std::move(data);
-                if (!Present(first,true)) Fail("Invalid page");
+                if (!Present(first,true)) { Fail("Invalid page");return; }
+                if (probe.enabled && index_->filtered) {
+                    painted_.clear();
+                    UpdateWindow(Handle());
+                    const auto* row=table_.Visible(0);
+                    probe.Finish(row ? row->id : 0,painted_);
+                }
             },false);
         });
     }

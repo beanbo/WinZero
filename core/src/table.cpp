@@ -1,7 +1,9 @@
 #include "winzero/table.h"
 #include <cmath>
 #include <stdexcept>
-#include <unordered_set>
+#ifdef WINZERO_BOOST_IDS
+#include <boost/unordered/unordered_flat_set.hpp>
+#endif
 
 namespace wz {
 void RowHeights::Reset(size_t count,float estimate) {
@@ -60,15 +62,29 @@ bool VirtualTable::Show(RowSource& src,size_t first,size_t visible,uint64_t revi
     end+=std::min<size_t>(16,count-end);
     std::vector<Row> range;
     range.reserve(end-start);
-    std::unordered_set<uint64_t> ids;
+#ifdef WINZERO_BOOST_IDS
+    boost::unordered_flat_set<uint64_t> ids;
+#else
+    std::vector<uint64_t> ids;
+#endif
+    ids.reserve(end-start);
     const auto begin=MonotonicSec();
     for (size_t i=start;i<end;++i) {
         if (stop.stop_requested()) return false;
         range.push_back(src.Read(i,stop));
         ++stats_.reads;
         auto& row=range.back();
-        if (!(row.height>0) || !std::isfinite(row.height) || !ids.insert(row.id).second) return false;
+        if (!(row.height>0) || !std::isfinite(row.height)) return false;
+#ifdef WINZERO_BOOST_IDS
+        if (!ids.insert(row.id).second) return false;
+#else
+        ids.push_back(row.id);
+#endif
     }
+#ifndef WINZERO_BOOST_IDS
+    if (!std::is_sorted(ids.begin(),ids.end())) std::sort(ids.begin(),ids.end());
+    if (std::adjacent_find(ids.begin(),ids.end())!=ids.end()) return false;
+#endif
     stats_.provider_ms+=(MonotonicSec()-begin)*1000;
     if (stop.stop_requested() || src.Count()!=count) return false;
     if (count_!=count || revision_!=revision || !count) {
@@ -106,7 +122,13 @@ bool VirtualTable::Show(RowSource& src,size_t first,size_t visible,uint64_t revi
         }
         rows_.push_back(std::move(row));
     }
-    std::erase_if(prepared_,[&](const auto& pair){return !ids.contains(pair.first);});
+    std::erase_if(prepared_,[&](const auto& pair) {
+#ifdef WINZERO_BOOST_IDS
+        return !ids.contains(pair.first);
+#else
+        return !std::binary_search(ids.begin(),ids.end(),pair.first);
+#endif
+    });
     anchor_=rows_.empty() ? std::nullopt : std::optional(rows_.front().id);
     sync_=true;
     return true;

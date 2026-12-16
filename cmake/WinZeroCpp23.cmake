@@ -1,0 +1,17 @@
+# Directory-local. The SDK config itself never sets the client dialect.
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    set(_wz_dialect "/clang:-std=c++23")
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND MSVC_VERSION GREATER_EQUAL 1952)
+    set(_wz_dialect "/std:c++23")
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND MSVC_VERSION GREATER_EQUAL 1943)
+    set(_wz_dialect "/std:c++23preview")
+else()
+    message(FATAL_ERROR "WinZero implementation needs clang-cl or MSVC with C++23 support")
+endif()
+# Some CMake versions select c++latest, which changes across compiler revisions.
+set(CMAKE_CXX23_STANDARD_COMPILE_OPTION "${_wz_dialect}")
+set(CMAKE_CXX23_EXTENSION_COMPILE_OPTION "${_wz_dialect}")
+message(STATUS "WinZero implementation: ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} ${_wz_dialect}")

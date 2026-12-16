@@ -121,12 +121,29 @@ def check(folder, expected_sha):
                     print("rejected",field,str(exc))
                 else:
                     raise AssertionError("incorrect Windows version accepted")
+        if original["version"].startswith("1.2.0"):
+            if any(row["name"]=="Boost.Unordered" for row in original["third_party"]):
+                doc=dict(original,third_party=[])
+                rejected("missing Boost declaration",approved=rewrite(doc))
+            name = next(n for n in original["files"] if n.startswith("WinZeroLogViewer-"))
+            (temp/name).unlink()
+            doc = dict(original, files={k:v for k,v in original["files"].items() if k != name})
+            rejected("missing viewer", approved=rewrite(doc))
+            shutil.copyfile(folder/name, temp/name)
+            with ZipFile(folder/sdk.name) as src, ZipFile(sdk, "w", ZIP_DEFLATED) as dest:
+                for n in src.namelist():
+                    dest.writestr(n, src.read(n))
+                dest.writestr("lib/foreign.lib", b"unlisted")
+            doc = dict(original, files=dict(original["files"]))
+            doc["files"][sdk.name] = digest(sdk)
+            rejected("unlisted library", approved=rewrite(doc))
+            shutil.copyfile(folder/sdk.name, sdk)
         if "headers" in original:
             doc=dict(original,headers={})
             rejected("header inventory",approved=rewrite(doc))
             doc=dict(original,modules=[])
             rejected("component inventory",approved=rewrite(doc))
-        if package.release_track(tag) or tag.startswith("v1.1.0-"):
+        if package.release_track(tag) or tag.startswith(("v1.1.0-", "v1.2.0-")):
             # An internally consistent manifest must still fail after an unapproved public change.
             with ZipFile(folder/sdk.name) as src, ZipFile(sdk, "w", ZIP_DEFLATED) as dest:
                 for name in src.namelist():

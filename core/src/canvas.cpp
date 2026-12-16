@@ -3,10 +3,22 @@
 #include <algorithm>
 #include <cmath>
 #include <bit>
+#if defined(_M_X64)
+#include <intrin.h>
+#include <emmintrin.h>
+#endif
 
 namespace wz {
 
 namespace {
+
+inline void Solid(uint32_t* dst,size_t count,uint32_t rgb) {
+#if defined(_M_X64)
+    __stosd(reinterpret_cast<unsigned long*>(dst),rgb,count);
+#else
+    std::fill_n(dst,count,rgb);
+#endif
+}
 
 inline uint32_t BlendRgb(uint32_t dst, uint32_t src, float a) {
     if (a >= 0.999f) return src;
@@ -169,11 +181,25 @@ bool Canvas::Resize(int widthPx, int heightPx, float dpiScale) {
 }
 
 size_t Canvas::ContentPixels() const {
-    size_t n = 0;
-    if (bits_) {
-        for (int y = 0; y < h_; ++y)
-            for (int x = 0; x < w_; ++x)
-                n += ((row0_[y*stride_+x] ^ row0_[0]) & 0xffffff) != 0;
+    if (!bits_ || !w_ || !h_) return 0;
+    size_t n=0;
+    const auto background=row0_[0]&0xffffff;
+    for (int y=0;y<h_;++y) {
+        const auto* row=row0_+y*stride_;
+        int x=0;
+#if defined(_M_X64)
+        // Count all three colour bytes. Alpha and row padding are not content.
+        auto equal=_mm_setzero_si128();
+        for (;x<=w_-4;x+=4) {
+            auto pixels=_mm_loadu_si128(reinterpret_cast<const __m128i*>(row+x));
+            auto colour=_mm_and_si128(pixels,_mm_set1_epi32(0xffffff));
+            equal=_mm_sub_epi32(equal,_mm_cmpeq_epi32(colour,_mm_set1_epi32(background)));
+        }
+        equal=_mm_add_epi32(equal,_mm_srli_si128(equal,8));
+        equal=_mm_add_epi32(equal,_mm_srli_si128(equal,4));
+        n+=x-_mm_cvtsi128_si32(equal);
+#endif
+        for (;x<w_;++x) n+=(row[x]&0xffffff)!=background;
     }
     return n;
 }
@@ -267,8 +293,8 @@ void Canvas::ClipPx(int& x0, int& y0, int& x1, int& y1) const {
 void Canvas::Clear(uint32_t rgb) {
     if (!bits_) return;
     if (!clips_.empty()) { FillRect(0,0,WidthDip(),HeightDip(),rgb); return; }
-    if (std::abs(stride_)==w_) std::fill_n(bits_,(size_t)w_*h_,rgb);
-    else for (int y=0;y<h_;++y) std::fill_n(Row(y),w_,rgb);
+    if (std::abs(stride_)==w_) Solid(bits_,(size_t)w_*h_,rgb);
+    else for (int y=0;y<h_;++y) Solid(Row(y),w_,rgb);
 }
 
 void Canvas::FillRect(float l, float t, float r, float b, uint32_t rgb, float alpha) {
@@ -281,7 +307,7 @@ void Canvas::FillRect(float l, float t, float r, float b, uint32_t rgb, float al
     if (alpha >= 0.999f) {
         for (int y = y0; y < y1; y++) {
             uint32_t* p = Row(y);
-            for (int x = x0; x < x1; x++) p[x] = rgb;
+            if (x1>x0) Solid(p+x0,(size_t)(x1-x0),rgb);
         }
     } else {
         for (int y = y0; y < y1; y++) {

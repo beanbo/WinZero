@@ -3,6 +3,8 @@
 #include <winhttp.h>
 #include <algorithm>
 #include <array>
+#include <expected>
+#include <utility>
 
 namespace wz {
 namespace {
@@ -236,46 +238,96 @@ bool MatchChecksum(const std::string& text, const std::string& name, const std::
     return found;
 }
 
+namespace {
+enum class Phase { Manifest, Directory, Create, Transfer, Write, Close, Verify, Cancel };
+struct Failure { Phase phase; std::string reason; };
+using Download = std::expected<void,Failure>;
+
+// Own exactly one new directory and, only after CREATE_NEW succeeds, one new file.
+// Never remove a pre-existing directory or recurse into a directory containing other files.
+struct Staging {
+    const std::filesystem::path& dir;
+    const std::filesystem::path& file;
+    bool& cleanupFailed;
+    HANDLE handle=INVALID_HANDLE_VALUE;
+    bool ownsFile=false,committed=false;
+
+    bool Close() noexcept {
+        if (handle==INVALID_HANDLE_VALUE) return true;
+        return CloseHandle(std::exchange(handle,INVALID_HANDLE_VALUE))!=FALSE;
+    }
+    ~Staging() {
+        if (committed) return;
+        if (!Close()) cleanupFailed=true;
+        if (ownsFile && !DeleteFileW(file.c_str()) && GetLastError()!=ERROR_FILE_NOT_FOUND)
+            cleanupFailed=true;
+        if (!RemoveDirectoryW(dir.c_str()) && GetLastError()!=ERROR_PATH_NOT_FOUND)
+            cleanupFailed=true;
+    }
+};
+
+Download Receive(const ReleaseInfo& info,const std::wstring& subdir,const std::string& agent,
+                 const Transfer& transfer,std::filesystem::path& output,bool& cleanupFailed) {
+    auto fail=[](Phase stage,std::string reason) -> Download {
+        return std::unexpected(Failure{stage,std::move(reason)});
+    };
+    std::string manifest,error;
+    if (!ReadText(info.sha256_url,agent,manifest,error,transfer,65536))
+        return fail(Phase::Manifest,std::move(error));
+    if (transfer.cancel.stop_requested()) return fail(Phase::Cancel,"Cancelled");
+    wchar_t tmp[32768]{};
+    auto n=GetTempPathW((DWORD)std::size(tmp),tmp);
+    if (!n || n>=std::size(tmp)) return fail(Phase::Directory,"Missing temporary folder");
+    auto dir=std::filesystem::path(tmp)/(subdir+L"-"+std::to_wstring(GetCurrentProcessId())+
+                                       L"-"+std::to_wstring(GetTickCount64()));
+    auto file=dir/Utf8ToWide(info.asset_name);
+    if (!CreateDirectoryW(dir.c_str(),nullptr)) return fail(Phase::Directory,"Cannot create download directory");
+    Staging stage{dir,file,cleanupFailed};
+    stage.handle=CreateFileW(file.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if (stage.handle==INVALID_HANDLE_VALUE) return fail(Phase::Create,"Cannot create installer");
+    stage.ownsFile=true;
+    DWORD status{};
+    bool written=true;
+    bool received=Fetch(info.download_url,status,error,agent,"","",120000,160u<<20,transfer,
+        [&](const uint8_t* p,size_t count) {
+            DWORD done{};
+            written=WriteFile(stage.handle,p,(DWORD)count,&done,nullptr) && done==count;
+            return written;
+        },true);
+    if (!stage.Close()) return fail(Phase::Close,"Cannot close installer");
+    if (transfer.cancel.stop_requested()) return fail(Phase::Cancel,"Cancelled");
+    if (!written) return fail(Phase::Write,"Incomplete installer write");
+    if (!received) return fail(Phase::Transfer,std::move(error));
+    std::vector<uint8_t> bytes;
+    if (!ReadFileBytes(file,bytes) || bytes.size()<4096 ||
+        !MatchChecksum(manifest,info.asset_name,Sha256Hex(bytes.data(),bytes.size())))
+        return fail(Phase::Verify,"Installer checksum verification failed");
+    if (transfer.cancel.stop_requested()) return fail(Phase::Cancel,"Cancelled");
+    output.swap(file);
+    stage.committed=true;
+    return {};
+}
+}  // namespace
+
 bool DownloadAndVerifyInstaller(const ReleaseInfo& info, const std::wstring& subdir, bool,
         std::filesystem::path& output, std::string& error, const std::string& agent, const Transfer& transfer) {
     output.clear();
+    error.clear();
     if (!info.available || !info.error.empty() || !IsNewerSemver(info.latest_version,info.current_version) ||
         !SafeName(info.asset_name) || !SafeName(WideToUtf8(subdir)) || !Allowed(info.download_url) ||
         !Allowed(info.sha256_url) || !info.download_url.ends_with("/"+info.asset_name)) {
-        error = "Missing verified release pair";
+        error="Missing verified release pair";
         return false;
     }
-    std::string manifest;
-    if (!ReadText(info.sha256_url,agent,manifest,error,transfer,65536)) return false;
-    wchar_t tmp[32768]{};
-    auto n = GetTempPathW((DWORD)std::size(tmp),tmp);
-    auto dir = std::filesystem::path(tmp) / (subdir+L"-"+std::to_wstring(GetCurrentProcessId())+
-                                            L"-"+std::to_wstring(GetTickCount64()));
-    if (!n || n>=std::size(tmp) || !CreateDirectoryW(dir.c_str(),nullptr)) {
-        error = "Cannot create download directory";
-        return false;
+    bool cleanupFailed=false;
+    try {
+        auto result=Receive(info,subdir,agent,transfer,output,cleanupFailed);
+        if (result) return true;
+        error=std::move(result.error().reason);
+    } catch (...) {
+        error="Download interrupted by an exception";
     }
-    auto file = dir / Utf8ToWide(info.asset_name);
-    HANDLE handle = CreateFileW(file.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-    DWORD status{};
-    bool ok = handle != INVALID_HANDLE_VALUE;
-    if (ok) {
-        ok = Fetch(info.download_url,status,error,agent,"","",120000,160u<<20,transfer,
-            [&](const uint8_t* p,size_t count) {
-                DWORD written{};
-                return WriteFile(handle,p,(DWORD)count,&written,nullptr) && written==count;
-            },true);
-        if (!CloseHandle(handle)) ok = false;
-        std::vector<uint8_t> bytes;
-        if (ok && ReadFileBytes(file,bytes) && bytes.size()>=4096 &&
-            MatchChecksum(manifest,info.asset_name,Sha256Hex(bytes.data(),bytes.size()))) {
-            output = file;
-            return true;
-        }
-        DeleteFileW(file.c_str());
-    }
-    RemoveDirectoryW(dir.c_str());
-    if (error.empty()) error = "Write or checksum verification failed";
+    if (cleanupFailed) error+=". Cannot remove incomplete download";
     return false;
 }
 

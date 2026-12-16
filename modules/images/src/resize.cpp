@@ -19,20 +19,33 @@ RgbaImage ResizeBgra(const RgbaImage& src, int dstW, int dstH) {
     const bool downscale = sx >= 1.0f && sy >= 1.0f;
 
     if (downscale) {
+        // Keep the original accumulation order. Adjacent columns can share a source pixel.
+        struct Column { int first,last; size_t offset; };
+        std::vector<Column> columns;
+        std::vector<float> weights;
+        columns.reserve(dstW);
+        weights.reserve((size_t)src.w+2u*dstW);
+        for (int x=0;x<dstW;++x) {
+            const float left=x*sx,right=std::min((float)src.w,(x+1)*sx);
+            const int first=(int)std::floor(left),last=std::min(src.w-1,(int)std::ceil(right)-1);
+            columns.push_back({first,last,weights.size()});
+            for (int xx=first;xx<=last;++xx)
+                weights.push_back(std::min(right,(float)(xx+1))-std::max(left,(float)xx));
+        }
         for (int y = 0; y < dstH; y++) {
             float fy0 = y * sy, fy1 = std::min((float)src.h, (y + 1) * sy);
             int iy0 = (int)std::floor(fy0), iy1 = std::min(src.h - 1, (int)std::ceil(fy1) - 1);
             uint8_t* outRow = dst.bgra.data() + (size_t)y * dstW * 4;
             for (int x = 0; x < dstW; x++) {
-                float fx0 = x * sx, fx1 = std::min((float)src.w, (x + 1) * sx);
-                int ix0 = (int)std::floor(fx0), ix1 = std::min(src.w - 1, (int)std::ceil(fx1) - 1);
+                const auto& col=columns[x];
                 float sum[4] = {}, wsum = 0.0f;
                 for (int yy = iy0; yy <= iy1; yy++) {
                     float wy = std::min(fy1, (float)(yy + 1)) - std::max(fy0, (float)yy);
                     if (wy <= 0.0f) continue;
                     const uint8_t* srow = src.bgra.data() + (size_t)yy * src.w * 4;
-                    for (int xx = ix0; xx <= ix1; xx++) {
-                        float wx = std::min(fx1, (float)(xx + 1)) - std::max(fx0, (float)xx);
+                    const float* wxs=weights.data()+col.offset;
+                    for (int xx=col.first;xx<=col.last;++xx) {
+                        const float wx=*wxs++;
                         float w = wx * wy;
                         if (w <= 0.0f) continue;
                         const uint8_t* sp = srow + (size_t)xx * 4;
@@ -51,6 +64,14 @@ RgbaImage ResizeBgra(const RgbaImage& src, int dstW, int dstH) {
             }
         }
     } else {
+        struct Sample { int left,right; float t; };
+        std::vector<Sample> samples;
+        samples.reserve(dstW);
+        for (int x=0;x<dstW;++x) {
+            const float fx=(x+0.5f)*sx-0.5f;
+            const int left=std::clamp((int)std::floor(fx),0,src.w-1);
+            samples.push_back({left,std::min(src.w-1,left+1),std::clamp(fx-left,0.0f,1.0f)});
+        }
         for (int y = 0; y < dstH; y++) {
             float fy = (y + 0.5f) * sy - 0.5f;
             int y0 = std::clamp((int)std::floor(fy), 0, src.h - 1);
@@ -58,10 +79,7 @@ RgbaImage ResizeBgra(const RgbaImage& src, int dstW, int dstH) {
             float ty = std::clamp(fy - y0, 0.0f, 1.0f);
             uint8_t* outRow = dst.bgra.data() + (size_t)y * dstW * 4;
             for (int x = 0; x < dstW; x++) {
-                float fx = (x + 0.5f) * sx - 0.5f;
-                int x0 = std::clamp((int)std::floor(fx), 0, src.w - 1);
-                int x1 = std::min(src.w - 1, x0 + 1);
-                float tx = std::clamp(fx - x0, 0.0f, 1.0f);
+                const auto& [x0,x1,tx]=samples[x];
                 const uint8_t* p00 = src.bgra.data() + ((size_t)y0 * src.w + x0) * 4;
                 const uint8_t* p10 = src.bgra.data() + ((size_t)y0 * src.w + x1) * 4;
                 const uint8_t* p01 = src.bgra.data() + ((size_t)y1 * src.w + x0) * 4;

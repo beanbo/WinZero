@@ -8,7 +8,20 @@
 
 int main(int argc,char**) {
     wz::Canvas c;
-    VERIFY(c.Init() && c.Resize(40,40,1));
+    VERIFY(c.Init());
+    for (int w: {1,2,3,4,5,7,31,64,127,463}) {
+        VERIFY(c.Resize(w,17,1));
+        c.Begin();
+        c.Clear(0x00123456);
+        c.FillRect(0,0,(float)w,8,0xff123456);
+        c.End();
+        VERIFY(c.ContentPixels()==0);
+        c.Begin();
+        c.FillRect(0,8,(float)w,17,0x00123457);
+        c.End();
+        VERIFY(c.ContentPixels()==(size_t)w*9);
+    }
+    VERIFY(c.Resize(40,40,1));
     VERIFY(!c.Resize(0,40,1) && c.WidthPx()==40);
     c.Begin();
     c.Clear(0);

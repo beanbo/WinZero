@@ -1,4 +1,6 @@
-# WinZero 1.1 source contracts
+# WinZero 1.2 source contracts
+
+1.2 keeps the 1.1 inventory, including the C++20 minimum. Only the generated version fields change. Compile the implementation and the new Log Viewer example in C++23. The optional Boost headers are private to the implementation.
 
 The 1.1 source API was approved on 2026-12-15 against the v1.1.0-rc.3 headers. It keeps the 16 headers approved for 1.0 on 2026-12-14 and adds five opt-in headers. The package check verifies all 21 installed headers against the 1.0 inventory and the 1.1 additions. It normalizes line endings and verifies the generated version fields separately. The package manifest lists all public header hashes. Incompatible changes require a new candidate and a migration note before release. Compatibility is at the C++20 source level with the matching MSVC toolset and static CRT. The five opt-in modules are listed in [modules.txt](../cmake/modules.txt). Compile each public header on its own and after Windows SDK headers. The project generates both tests at build time.
 

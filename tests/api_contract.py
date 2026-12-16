@@ -36,13 +36,31 @@ def inventory(version):
 
 class Contract(unittest.TestCase):
     def test_allowed(self):
-        for v in ('1.0.0','1.0.0-rc.3','1.1.0-rc.1','1.1.0'):
+        for v in ('1.0.0','1.0.0-rc.3','1.1.0-rc.1','1.1.0','1.2.0-rc.1','1.2.0'):
             self.assertTrue(package.release_track('v'+v))
             package.check_api(inventory(v), v, modules)
 
     def test_unsupported(self):
-        for v in ('v1.1.0-dev.1','v1.1.0-rc.0','v1.1.0-rc.01','v1.0.1','v1.1.1','1.1.0','v2.0.0','v1.1.0+build'):
+        for v in ('v1.2.0-dev.1','v1.2.0-rc.01','v1.2.0-rc.0','v1.2.0+build','v1.2.1','v1.1.0-dev.1','v1.1.0-rc.0','v1.1.0-rc.01','v1.0.1','v1.1.1','1.1.0','v2.0.0','v1.1.0+build'):
             self.assertFalse(package.release_track(v))
+
+    def test_12_inventory(self):
+        for version in ('1.2.0-dev.1', '1.2.0-rc.1', '1.2.0'):
+            original = inventory(version)
+            self.assertEqual(len(original), 21)
+            package.check_api(original, version, modules)
+            for key in original:
+                bad = original.copy()
+                bad[key] += b'\nvoid UnexpectedApi();'
+                with self.subTest(version=version, header=key), self.assertRaises(ValueError):
+                    package.check_api(Headers(bad), version, modules)
+            for older in ('1.0.0', '1.1.0'):
+                with self.assertRaises(ValueError):
+                    package.check_api(inventory(older), version, modules)
+            key = 'include/winzero/version.h'
+            original[key] = original[key].replace(b'MINOR 2', b'MINOR 1')
+            with self.assertRaises(ValueError):
+                package.check_api(original, version, modules)
 
     def test_header_changes(self):
         for change in ('remove','extra','old','version','numeric','component'):

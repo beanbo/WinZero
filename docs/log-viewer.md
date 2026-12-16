@@ -40,3 +40,9 @@ The example uses independent lanes for visible pages, indexing and thumbnails. O
 ## Measurement
 
 `--full` forces full frames. `--delay-index 5000` delays initial indexing to check interaction during slow work. `--stats FILE` writes counters on normal shutdown when FILE is new. Use only a private test directory. `bench/logrun.py` validates a per-launch identifier, row digests, scroll result, last row and search matches. Shell, first page, scroll, index, first match and completed search have separate timestamps. The automated test paths do not change installed applications.
+
+## Search measurements in 1.2
+
+The exercise waits for the full index, then issues a literal search using the completed offsets. The 1.1 exercise kept the preview index and performed a second indexing pass. For a like-for-like comparison also measure a 1.1 control with the completed index assigned before the query. Record the original timings separately.
+
+The existing completion stamp still ends at publication. The additional match paint stamp requires the displayed first hit, its row ID and a digest of its text. Scan counts cover the complete index and filter passes only. Index bytes are reserved offsets and matches. Capture process memory separately. Cancellation and failure keep the last valid page intact.

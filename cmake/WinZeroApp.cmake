@@ -84,6 +84,20 @@ function(winzero_apply_compile_options target mode)
     if(CMAKE_CXX_FLAGS_RELEASE MATCHES "/O2" AND mode STREQUAL "COLD")
         set(_opt "/Os")
     endif()
+    set(_lto "")
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        if(WINZERO_LLVM_LTO)
+            set(_lto "-flto=full")
+        endif()
+        if(mode STREQUAL "COLD" OR target STREQUAL "WinZeroShowcase")
+            set(_opt "/clang:-Oz")
+        endif()
+    elseif(MSVC)
+        if(CMAKE_LINKER MATCHES "lld-link([.]exe)?$")
+            message(FATAL_ERROR "MSVC /GL requires the Microsoft linker")
+        endif()
+        set(_lto "/GL")
+    endif()
     target_compile_features(${target} PUBLIC cxx_std_20)
     target_compile_definitions(${target} PRIVATE
         UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS
@@ -92,7 +106,7 @@ function(winzero_apply_compile_options target mode)
         target_compile_options(${target} PRIVATE
             $<$<COMPILE_LANGUAGE:CXX>:/utf-8 /permissive- /Zc:__cplusplus /EHsc /GS /guard:cf>
             $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<BOOL:${WINZERO_STRICT}>>:/W4 /WX>
-            $<$<CONFIG:Release>:${_opt} /Oi /GL /Gy /DNDEBUG>
+            $<$<CONFIG:Release>:${_opt} /Oi ${_lto} /Gy /DNDEBUG>
         )
     endif()
 endfunction()
@@ -226,7 +240,7 @@ function(winzero_add_app target)
             "/INCREMENTAL:NO"
             "/IGNORE:4199"
             "/guard:cf"
-            $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF>
+            $<$<CONFIG:Release>:$<$<CXX_COMPILER_ID:MSVC>:/LTCG> /OPT:REF /OPT:ICF>
         )
     endif()
 endfunction()
@@ -253,7 +267,7 @@ function(winzero_add_lazy_dll target)
     if(MSVC)
         target_link_options(${target} PRIVATE
             /INCREMENTAL:NO /guard:cf
-            $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF>
+            $<$<CONFIG:Release>:$<$<CXX_COMPILER_ID:MSVC>:/LTCG> /OPT:REF /OPT:ICF>
         )
     endif()
 endfunction()
@@ -348,7 +362,7 @@ function(winzero_add_setup setup_target)
     target_include_directories(${setup_target} PRIVATE "${out}" "${gen}")
     target_link_libraries(${setup_target} PRIVATE winzero::base user32 shell32 ole32 comctl32 shlwapi advapi32 ktmw32)
     target_link_options(${setup_target} PRIVATE /MANIFEST:EMBED "/MANIFESTINPUT:${gen}/setup.manifest"
-        /INCREMENTAL:NO /IGNORE:4199 /guard:cf $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF>)
+        /INCREMENTAL:NO /IGNORE:4199 /guard:cf $<$<CONFIG:Release>:$<$<CXX_COMPILER_ID:MSVC>:/LTCG> /OPT:REF /OPT:ICF>)
 endfunction()
 
 function(winzero_add_headless target)
@@ -379,7 +393,7 @@ function(winzero_add_headless target)
     endif()
     winzero_apply_compile_options(${target} HOT)
     target_link_libraries(${target} PRIVATE winzero::base)
-    target_link_options(${target} PRIVATE /IGNORE:4199 $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF>)
+    target_link_options(${target} PRIVATE /IGNORE:4199 $<$<CONFIG:Release>:$<$<CXX_COMPILER_ID:MSVC>:/LTCG> /OPT:REF /OPT:ICF>)
 endfunction()
 
 function(winzero_add_realtime target)

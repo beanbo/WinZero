@@ -47,14 +47,14 @@ def check_version(path,version,original):
 
 
 def release_track(tag):
-    return re.fullmatch(r"v1[.](0|1)[.]0(-rc[.][1-9][0-9]*)?", tag) is not None
+    return re.fullmatch(r"v1[.](0|1|2)[.]0(-rc[.][1-9][0-9]*)?", tag) is not None
 
 
 def check_api(sdk, version, modules):
     """Compare the SDK contents to the reviewed interface independently of the submitted manifest."""
     reference = Path(__file__).resolve().parents[1] / "tests" / "api-1.0.json"
     frozen = json.loads(reference.read_bytes())
-    extension = version.startswith("1.1.0")
+    extension = version.split("-", 1)[0] in ("1.1.0", "1.2.0")
     if extension:
         delta = json.loads(reference.with_name("api-1.1.json").read_bytes())
         if (delta["release"] != "1.1.0" or delta["base"] != frozen["release"] or
@@ -76,9 +76,11 @@ def check_api(sdk, version, modules):
             body = body.replace(definition, b'WINZERO_VERSION_STR "@VERSION@"')
             if extension:
                 # The only change to an existing header is the generated version.
-                if b"#define WINZERO_VERSION_MINOR 1\n" not in body:
+                minor = version.split(".")[1]
+                declaration = f"#define WINZERO_VERSION_MINOR {minor}\n".encode()
+                if body.count(declaration) != 1:
                     raise ValueError("wrong SDK minor version")
-                body = body.replace(b"#define WINZERO_VERSION_MINOR 1\n",
+                body = body.replace(declaration,
                                     b"#define WINZERO_VERSION_MINOR 0\n", 1)
         if hashlib.sha256(body).hexdigest() != digest:
             raise ValueError("approved API differs: " + name)
@@ -109,7 +111,7 @@ def validate(folder,tag,sha,manifest_hash,release):
     archive=f"WinZero-SDK-{stem}.zip"
     expected={f"WinZeroMinimal-{stem}.exe",f"WinZeroShowcase-{stem}.exe",
               f"WinZeroHeadless-{stem}.exe",f"WinZeroShowcase-{stem}-Setup.exe",archive}
-    if version.startswith("1.1.0"):
+    if version.split("-", 1)[0] in ("1.1.0", "1.2.0"):
         expected.add(f"WinZeroLogViewer-{stem}.exe")
     require(m["schema"]==1 and set(m["files"])==expected and m["trust"]=="manual-only","unexpected package")
     require({p.name for p in folder.iterdir()}==expected|{"SHA256SUMS","manifest.json"},"unexpected contents")
@@ -144,14 +146,28 @@ def validate(folder,tag,sha,manifest_hash,release):
                     for f in files),"unsafe SDK member")
         require(all((info.external_attr>>16)&0o170000 != 0o120000 for info in sdk.infolist()),
                 "SDK links are not allowed")
+        if version.startswith("1.2.0"):
+            notice="share/WinZero/licenses/boost/LICENSE_1_0.txt"
+            boost=[item for item in m.get("third_party",[]) if item.get("name")=="Boost.Unordered"]
+            require((notice in files)==bool(boost) and len(boost)<=1, "inconsistent Boost declaration")
+            if boost:
+                require(boost[0].get("version")=="1.88.0" and boost[0].get("license")=="BSL-1.0" and
+                        boost[0].get("source_sha256")=="46d9d2c06637b219270877c9e16155cbd015b6dc84349af064c088e9b5b12f7b" and
+                        hashlib.sha256(sdk.read(notice)).hexdigest()=="c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
+                        "unverified Boost version or license")
+            require("share/WinZero/cmake/WinZeroCpp23.cmake" in files,"missing viewer toolchain helper")
+            allowed = {f"lib/winzero_{n}.lib" for n in
+                       ("base", "core", *sdk.read("share/WinZero/cmake/modules.txt").decode().splitlines())}
+            libraries = {f for f in files if f.lower().endswith((".lib", ".dll", ".a", ".exe"))}
+            require(libraries == allowed, "unexpected SDK binaries")
         require(sdk.testzip() is None and sdk.read("share/WinZero/VERSION").decode().strip()==version,"bad archive")
         for path in ("share/WinZero/LICENSE","share/WinZero/licenses/qrcodegen/qrcodegen.hpp",
                      "include/winzero/window.h","lib/cmake/WinZero/WinZeroConfig.cmake"):
             require(path in files,"missing "+path)
-        if version.startswith("1.1.0"):
+        if version.split("-", 1)[0] in ("1.1.0", "1.2.0"):
             for name in ("CMakeLists.txt","main.cpp","probe.h","lane.h","document.h"):
                 require("share/WinZero/examples/log_viewer/"+name in files, "incomplete Log Viewer project")
-        if release or release_track(tag) or version.startswith("1.1.0-") or "headers" in m:
+        if release or release_track(tag) or version.startswith(("1.1.0-", "1.2.0-")) or "headers" in m:
             require(m.get("build")=={"configuration":"Release","platform":"windows","runtime":"static"},
                     "wrong build profile")
             components=["base","core",*sdk.read("share/WinZero/cmake/modules.txt").decode().splitlines()]
@@ -165,7 +181,7 @@ def validate(folder,tag,sha,manifest_hash,release):
             require(m.get("headers")==headers and len(headers)>=16,"public headers differ")
             require(f'WINZERO_VERSION_STR "{version}"' in sdk.read("include/winzero/version.h").decode(),
                     "wrong SDK header version")
-            if release_track(tag) or version.startswith("1.1.0-"):
+            if release_track(tag) or version.startswith(("1.1.0-", "1.2.0-")):
                 check_api(sdk, version, components)
     print("Verified",tag,arch,sha)
 

@@ -17,6 +17,7 @@
     "simulation.allocations"
   ],
   "integration": [
+    "update.interruption",
     "bench.exit",
     "log.document",
     "headless.host",

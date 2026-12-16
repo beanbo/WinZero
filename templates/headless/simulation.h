@@ -14,10 +14,12 @@ struct Simulation {
         uint32_t delta = 0;
         for (auto c : commands) if (tick==c.tick) delta += c.delta;
         auto next = positions;
-        if (!executor.Run(positions.size(),[&](size_t first, size_t end, std::stop_token) {
+        auto compute=[&](size_t first, size_t end, std::stop_token) {
             for (size_t i=first;i<end;++i)
                 next[i] += (positions[(i+1)%positions.size()] >> 16) + delta;
-        })) return 0;
+        };
+        // Run is a synchronous barrier, so the borrowed closure outlives every partition.
+        if (!executor.Run(positions.size(),std::ref(compute))) return 0;
         positions = next;
         uint64_t hash = 14695981039346656037ull;
         for (auto x : positions) hash = (hash^x)*1099511628211ull;

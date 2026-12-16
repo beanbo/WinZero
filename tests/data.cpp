@@ -8,6 +8,11 @@
 
 int main() {
     using namespace wz;
+    VERIFY(WideToUtf8({}).empty() && Utf8ToWide({}).empty());
+    const std::string embedded("A\0B",3);
+    VERIFY(WideToUtf8(Utf8ToWide(embedded))==embedded);
+    const std::string combined="е\xcc\x81";
+    VERIFY(WideToUtf8(Utf8ToWide(combined))==combined);
     const std::string mixed = "тест 漢字 😀";
     VERIFY(WideToUtf8(Utf8ToWide(mixed)) == mixed);
     VERIFY(Utf8ToWide("\xc0\x80").empty() && WideToUtf8(std::wstring(1,0xd800)).empty());

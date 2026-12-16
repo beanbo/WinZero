@@ -46,8 +46,10 @@ std::wstring Utf8ToWide(const std::string& s) {
     if (s.empty() || s.size() > INT_MAX) return {};
     int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), (int)s.size(), nullptr, 0);
     if (n <= 0) return {};
-    std::wstring w(n, L'\0');
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), (int)s.size(), w.data(), n);
+    std::wstring w;
+    w.resize_and_overwrite(n,[&](wchar_t* out,size_t) noexcept {
+        return MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),(int)s.size(),out,n)==n ? n : 0;
+    });
     return w;
 }
 
@@ -55,8 +57,10 @@ std::string WideToUtf8(const std::wstring& w) {
     if (w.empty() || w.size() > INT_MAX) return {};
     int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
     if (n <= 0) return {};
-    std::string s(n, '\0');
-    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    std::string s;
+    s.resize_and_overwrite(n,[&](char* out,size_t) noexcept {
+        return WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,w.data(),(int)w.size(),out,n,nullptr,nullptr)==n ? n : 0;
+    });
     return s;
 }
 

@@ -14,6 +14,29 @@ configure_file(cmake/sdk_version.h.in include/winzero/version.h @ONLY)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 set(WINZERO_STRICT ON)
 include(WinZeroApp)
+include(WinZeroCpp23)
+option(WINZERO_LLVM_LTO "Release applications with LLVM LTO and LLD (non-installable)" OFF)
+if(WINZERO_LLVM_LTO AND (NOT PROJECT_IS_TOP_LEVEL OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
+        OR NOT CMAKE_LINKER MATCHES "lld-link([.]exe)?$"))
+    message(FATAL_ERROR "LLVM LTO needs standalone clang-cl with lld-link. Build the SDK with WINZERO_LLVM_LTO=OFF.")
+endif()
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles([=[
+    #include <expected>
+    #include <functional>
+    #include <string>
+    static_assert(_MSVC_LANG >= 202302L);
+    int main() {
+        std::expected<int,int> x(0);
+        std::move_only_function<int()> f = [&] { return *x; };
+        std::string s;
+        s.resize_and_overwrite(1, [](char* p, size_t) noexcept { *p = 'a'; return 1; });
+        return f();
+    }
+]=] WZ_HAS_CXX23)
+if(NOT WZ_HAS_CXX23)
+    message(FATAL_ERROR "Missing C++23 language or library support. Check compiler, MSVC STL and CMake configuration log.")
+endif()
 _wz_version("${WINZERO_SEMVER}")
 winzero_init_toolchain()
 
@@ -53,6 +76,22 @@ add_library(winzero_core STATIC
 add_library(winzero::core ALIAS winzero_core)
 # Optimize window management and controls for size while keeping the rasterizer hot.
 winzero_apply_compile_options(winzero_core COLD)
+set(WINZERO_BOOST_ROOT "" CACHE PATH "Optional offline Boost 1.88.0 source directory")
+if(WINZERO_BOOST_ROOT)
+    if(NOT EXISTS "${WINZERO_BOOST_ROOT}/boost/unordered/unordered_flat_set.hpp" OR
+       NOT EXISTS "${WINZERO_BOOST_ROOT}/LICENSE_1_0.txt")
+        message(FATAL_ERROR "WINZERO_BOOST_ROOT must point to a complete Boost 1.88.0 source directory")
+    endif()
+    file(STRINGS "${WINZERO_BOOST_ROOT}/boost/version.hpp" _boost_version REGEX "^#define BOOST_VERSION 108800$")
+    if(NOT _boost_version)
+        message(FATAL_ERROR "Expected Boost 1.88.0")
+    endif()
+    target_include_directories(winzero_core SYSTEM PRIVATE "${WINZERO_BOOST_ROOT}")
+    set_property(SOURCE core/src/table.cpp APPEND PROPERTY COMPILE_DEFINITIONS WINZERO_BOOST_IDS)
+endif()
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    set_property(SOURCE core/src/canvas.cpp APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/O2>")
+endif()
 set_property(SOURCE core/src/canvas.cpp APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/Ot>")
 target_include_directories(winzero_core PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/core/include>"
@@ -222,5 +261,16 @@ if(PROJECT_IS_TOP_LEVEL AND WINZERO_BUILD_EXAMPLES)
 endif()
 
 if(PROJECT_IS_TOP_LEVEL)
+    option(WINZERO_BENCHMARKS "Build standalone performance probes" OFF)
+    if(WINZERO_BENCHMARKS)
+        foreach(name IN ITEMS kernel document table)
+            add_executable(wz_bench_${name} bench/${name}.cpp)
+            winzero_apply_compile_options(wz_bench_${name} HOT)
+            target_compile_definitions(wz_bench_${name} PRIVATE _CRT_SECURE_NO_WARNINGS)
+            target_include_directories(wz_bench_${name} PRIVATE templates/headless examples/log_viewer)
+            target_link_libraries(wz_bench_${name} PRIVATE winzero::images)
+            target_link_options(wz_bench_${name} PRIVATE /IGNORE:4199 $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:MSVC>>:/LTCG>)
+        endforeach()
+    endif()
     include(cmake/install.cmake)
 endif()

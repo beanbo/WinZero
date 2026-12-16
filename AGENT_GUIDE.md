@@ -15,7 +15,7 @@ For a memory-backed visible range use [VirtualTable](docs/log-viewer.md) and a s
 
 ## Building
 
-Use PowerShell 7 and the included tools/msvc.cmd. Internal targets use C++20, a static CRT, UTF-8, strict warnings and target-local options. Keep third-party exceptions file-local. Use the profiles and module list from [recipes](docs/recipes.md). Generated bootstraps must not depend on a developer's personal path.
+Use PowerShell 7 and the included tools/msvc.cmd. The release build uses clang-cl 23.1.7, C++23, Microsoft STL 14.44 and LLD. Use build.ps1 -Sdk to produce installable COFF libraries without LLVM LTO. Boost.Unordered is private to the table implementation when WINZERO_BOOST_ROOT is set. Public consumers retain C++20. Internal targets use C++23, a static CRT, UTF-8, strict warnings and target-local options. Keep third-party exceptions file-local. Use the profiles and module list from [recipes](docs/recipes.md). Generated bootstraps must not depend on a developer's personal path.
 
 ## Verification
 

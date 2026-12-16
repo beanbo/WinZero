@@ -25,7 +25,7 @@ def build(folder, count=1_000_000, seed=110):
                 row = line + b"\r\n"
                 f.write(row)
                 digest.update(row)
-        files[name] = dict(rows=n, first=first, last=hashlib.sha256(last).hexdigest() if last else None,
+        files[name] = dict(rows=n,bytes=(folder/name).stat().st_size, first=first, last=hashlib.sha256(last).hexdigest() if last else None,
                            matches=matches, valid=valid, sha256=digest.hexdigest())
 
     def stream(n):

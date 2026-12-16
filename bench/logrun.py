@@ -20,6 +20,12 @@ def check(row, token, info):
         raise ValueError("wrong visible page")
     if row["matches"]!=len(info["matches"]) or row["last"] != info["last"] or row["rows"] != info["rows"] or row["match"] != info["matches"][0]:
         raise ValueError("wrong index or search")
+    if "match_paint_ms" in row:
+        if (row["visible_match"] != row["match"] or not math.isfinite(row["match_paint_ms"])
+                or row["match_paint_ms"] < row["all_matches_ms"] or row["scan_reads"] < 2
+                or row["scan_bytes"] != 2*info["bytes"] or row["index_bytes"] < 8*(row["rows"]+1)
+                or ("match_digest" in info and row["match_digest"] != info["match_digest"])):
+            raise ValueError("wrong displayed match or scan statistics")
     if not all(math.isfinite(row[k]) and row[k] > 0 for k in fields):
         raise ValueError("invalid timestamps")
     if not (row["shell_ms"] <= row["line_ms"] <= row["scroll_ms"] <= row["search_ms"]
@@ -58,6 +64,10 @@ def main():
     path=args.manifest.absolute().parent/args.file
     if hashlib.sha256(path.read_bytes()).hexdigest()!=info['sha256']:
         raise ValueError("fixture changed")
+    info["bytes"]=path.stat().st_size
+    with path.open("rb") as stream:
+        first_hit=next(line for line in stream if b"needle" in line)
+        info["match_digest"]=hashlib.sha256(first_hit.rstrip(b"\r\n")).hexdigest()
     result=dict(schema=1,input=info["sha256"],delay=args.delay,results=[])
     if args.out.exists():
         raise FileExistsError(args.out)
@@ -72,7 +82,8 @@ def main():
             result['results'][i]['warm'].append(dict(pair=pair,**sample))
     for item in result['results']:
         item['summary']={}
-        for key in fields:
+        extra=("match_paint_ms",) if "match_paint_ms" in item["first"] else ()
+        for key in fields+extra:
             v=sorted(r[key] for r in item['warm'])
             item['summary'][key]=dict(p50=statistics.median(v),p95=v[math.ceil(.95*len(v))-1])
         print(item['name'],item['summary'],flush=True)

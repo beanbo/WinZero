@@ -1,3 +1,11 @@
+# Moving from 1.0 or 1.1 to 1.2
+
+1. Keep the existing public headers, target names and application language standard. Rebuild your program with the matching x64 MSVC STL 14.44 and static CRT. Use separate Debug and Release SDK prefixes. A binary interface between arbitrary toolsets is outside the compatibility guarantee.
+2. With the installed package, use `find_package(WinZero CONFIG REQUIRED)`. MSVC 2022 clients can stay on `/std:c++20`. The installed libraries contain regular COFF objects. LLVM and Boost are build inputs for the kit. They are unnecessary for client compilation. The standalone 1.2 Log Viewer example itself uses C++23.
+3. For `add_subdirectory` or a pinned FetchContent commit, use a C++23 capable compiler. The WinZero directory selects `/clang:-std=c++23` or `/std:c++23preview` on MSVC 14.44. The parent project keeps its own language standard. A source build with no Boost root uses the standard container path. No dependency is downloaded by CMake.
+4. For release builds, run `./build.ps1 -Config Release` and `./build.ps1 -Config Release -Sdk`. Install from `build/ClangSdk/Release`. LLVM LTO objects in `build/Clang/Release` require LLD. For an older 1.1 SDK compiled with MSVC /GL, link ordinary clang-cl objects with the matching Microsoft link.exe /LTCG.
+5. Upgrade manually after checking SHA-256. Keep a working previous version and the user profile until the new version has passed the startup check. The installer cannot automatically run a downloaded update.
+
 # Moving a 0.1 client to the development SDK
 
 1. Keep winzero_add_app and the winzero/winzero.h include. Remove global runtime-library rewrites. The bootstrap now configures only WinZero targets. Rebuild all static clients with matching MSVC libraries. A binary mixing layouts from different builds is unsupported.
