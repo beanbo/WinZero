@@ -1,5 +1,13 @@
 # Change log
 
+## 1.3.0 — Smooth animations, interactive virtual lists and performance inspector
+
+- Add three opt-in C++20 headers inventoried in `tests/api-1.3.json`, keeping the 21 frozen 1.0 and 1.1 public headers unchanged and preserving the single-transfer frame path from 1.2.1.
+- `winzero/animation.h`: monotonic transitions for numbers, positions, colors and opacity with retargeting, reversal, cancellation, stall fast-forward, DPI snapping, reduced-motion support, `TabTransition`, `SmoothScroll` (direct fractional touchpad deltas without double smoothing) and an idle-free `AnimationDriver`.
+- `winzero/interactive_list.h`: virtualized interactive lists supporting 1,000,000+ rows with fixed or variable heights, bounded overscan reads and LRU text cache, stable-ID selection and focus retention across mutations, stale-action blocking, wheel/touchpad/scrollbar/keyboard navigation and visible-only UI Automation peers.
+- `winzero/inspector.h`: toggleable `F12` / `Ctrl+Shift+I` performance overlay with frame graph, CPU p50/p95/p99, separate display/DWM timing, phase breakdown, dirty/hit overlays, pause, slowest-frame selection and metadata-only JSON trace export. Disabled diagnostics perform only a single relaxed atomic check.
+- Add the standalone `WinZeroStudio` interactive demo covering animations, a 1,000,000-row list and an HPControl-style test stand. Rebuild applications that statically link WinZero to pick up the new components.
+
 ## 1.2.1 — Consistent desktop frames
 
 - Fix a visible mix of old and new buttons during page changes and scrolling. A single bitmap transfer now covers the entire canvas, including the areas occupied by accessible controls.
