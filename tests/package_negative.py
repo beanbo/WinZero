@@ -121,7 +121,7 @@ def check(folder, expected_sha):
                     print("rejected",field,str(exc))
                 else:
                     raise AssertionError("incorrect Windows version accepted")
-        if original["version"].split("-",1)[0] in ("1.2.0","1.2.1"):
+        if original["version"].split("-",1)[0] in ("1.2.0","1.2.1","1.3.0"):
             if any(row["name"]=="Boost.Unordered" for row in original["third_party"]):
                 doc=dict(original,third_party=[])
                 rejected("missing Boost declaration",approved=rewrite(doc))
@@ -143,7 +143,7 @@ def check(folder, expected_sha):
             rejected("header inventory",approved=rewrite(doc))
             doc=dict(original,modules=[])
             rejected("component inventory",approved=rewrite(doc))
-        if package.release_track(tag) or tag.startswith(("v1.1.0-", "v1.2.0-", "v1.2.1-")):
+        if package.release_track(tag) or tag.startswith(("v1.1.0-", "v1.2.0-", "v1.2.1-", "v1.3.0-")):
             # An internally consistent manifest must still fail after an unapproved public change.
             with ZipFile(folder/sdk.name) as src, ZipFile(sdk, "w", ZIP_DEFLATED) as dest:
                 for name in src.namelist():

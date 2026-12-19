@@ -27,6 +27,10 @@ def inventory(version):
         added = json.loads((root/'tests/api-1.1.json').read_bytes())['added']
         for name in added:
             headers.pop('include/winzero/'+name)
+    if version.startswith(('1.0.', '1.1.', '1.2.')):
+        added13 = json.loads((root/'tests/api-1.3.json').read_bytes())['added']
+        for name in added13:
+            headers.pop('include/winzero/'+name)
     body = (root/'cmake/sdk_version.h.in').read_text()
     for key, value in zip(['MAJOR', 'MINOR', 'PATCH'], version.split('-')[0].split('.')):
         body = body.replace('@PROJECT_VERSION_'+key+'@', value)
@@ -36,9 +40,23 @@ def inventory(version):
 
 class Contract(unittest.TestCase):
     def test_allowed(self):
-        for v in ('1.0.0','1.0.0-rc.3','1.1.0-rc.1','1.1.0','1.2.0-rc.1','1.2.0','1.2.1-rc.1','1.2.1'):
+        for v in ('1.0.0','1.0.0-rc.3','1.1.0-rc.1','1.1.0','1.2.0-rc.1','1.2.0','1.2.1-rc.1','1.2.1','1.3.0-rc.1','1.3.0'):
             self.assertTrue(package.release_track('v'+v))
             package.check_api(inventory(v), v, modules)
+
+    def test_13_inventory(self):
+        for version in ('1.3.0-dev.1', '1.3.0-rc.1', '1.3.0'):
+            original = inventory(version)
+            self.assertEqual(len(original), 24)
+            package.check_api(original, version, modules)
+            for key in original:
+                bad = original.copy()
+                bad[key] += b'\nvoid UnexpectedApi();'
+                with self.subTest(version=version, header=key), self.assertRaises(ValueError):
+                    package.check_api(Headers(bad), version, modules)
+            for older in ('1.0.0', '1.1.0', '1.2.1'):
+                with self.assertRaises(ValueError):
+                    package.check_api(inventory(older), version, modules)
 
     def test_unsupported(self):
         for v in ('v1.2.1-dev.1','v1.2.1-rc.01','v1.2.1+build','v1.2.2',

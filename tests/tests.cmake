@@ -128,6 +128,17 @@ target_include_directories(allocations PRIVATE templates/headless)
 wz_test(simulation.allocations unit allocations)
 wz_host(list_scenario winzero::images)
 wz_test(desktop.virtual-list integration list_scenario)
+wz_host(animation winzero::core)
+wz_test(animation.core unit animation)
+wz_test(animation.window gui animation --window)
+wz_host(interactive_list winzero::core)
+wz_test(list.virtual unit interactive_list)
+wz_test(list.interactive gui interactive_list --window)
+wz_host(inspector winzero::core)
+wz_test(inspector.metrics unit inspector)
+wz_test(inspector.overlay gui inspector --window)
+wz_host(hpcontrol_stand winzero::core)
+wz_test(desktop.hpcontrol-stand gui hpcontrol_stand)
 
 # Manual opt-in. The language case uses the currently configured key combination on a focused test edit.
 # Do not install an interactive hotkey or run a one-hour test on a standard build.

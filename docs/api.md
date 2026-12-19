@@ -1,4 +1,10 @@
-# WinZero 1.2 source contracts
+# WinZero 1.3 source contracts
+
+1.3 keeps the frozen 1.0 (16 headers) and 1.1 (5 additive headers) inventories byte-for-byte unchanged and adds three opt-in C++20 headers recorded in `tests/api-1.3.json` (24 public headers total):
+
+- `winzero/animation.h` (`winzero::core`): `Animated<T>` (`float`, `double`, `Vec2`, `ColorRgba`), `EvaluateEase`, `LerpRgb`, `LerpColor`, `TabTransition`, `SmoothScroll`, and `AnimationDriver` (timer active only during motion, honors `SPI_GETCLIENTAREAANIMATION`, DPI, hide/minimize/close, and bypasses smoothing for fractional touchpad deltas).
+- `winzero/interactive_list.h` (`winzero::core`): `InteractiveRow`, `InteractiveRowSource` (derives from `RowSource`), `RowSourceAdapter`, `InteractiveList`, and `CountChildHwnds`. Supports fixed and variable heights (`RowHeights`), bounded overscan reads and LRU text cache, stable-ID selection/focus/anchor retention across mutations, stale-action blocking via `(id, revision, version)`, wheel/touchpad/scrollbar/keyboard navigation, and single-blit native UIA peers.
+- `winzero/inspector.h` (`winzero::core`): `PerformanceInspector`, `ScopedLayoutTimer`, `FrameSample`, `InspectorSummary`, and `InspectorOptions`. Disabled diagnostics cost a single relaxed atomic load and leave normal startup untouched. Exported JSON traces record timings, display/DWM intervals, dirty area ratios, cache hit counts, live HWND counts, and fixed trigger tags without user text or paths.
 
 1.2 keeps the 1.1 inventory, including the C++20 minimum. Only the generated version fields change. Compile the implementation and the new Log Viewer example in C++23. The optional Boost headers are private to the implementation.
 

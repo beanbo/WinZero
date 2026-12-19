@@ -70,6 +70,9 @@ add_library(winzero_core STATIC
     core/src/window.cpp
     core/src/region.cpp
     core/src/table.cpp
+    core/src/animation.cpp
+    core/src/interactive_list.cpp
+    core/src/inspector.cpp
     core/src/accessibility.cpp
     core/src/dialogs.cpp
 )
@@ -223,6 +226,10 @@ if(WINZERO_BUILD_EXAMPLES)
     endif()
     winzero_add_app(WinZeroLogViewer NAME "Log viewer" VERSION "${WINZERO_SEMVER}"
         HOT_SOURCES examples/log_viewer/main.cpp MODULES images)
+    winzero_add_app(WinZeroStudio NAME "WinZero Studio" VERSION "${WINZERO_SEMVER}"
+        DESCRIPTION "WinZero 1.3 interactive demo: animations, 1M virtual list, inspector and HPControl stand"
+        PUBLISHER "beanbo"
+        HOT_SOURCES examples/motion_studio/main.cpp)
     winzero_add_app(WinZeroDialogs VERSION "${WINZERO_SEMVER}" HOT_SOURCES examples/dialogs/main.cpp)
     # Keep the small demo's event handlers within the Minimal size budget.
     # The canvas rasterizer retains its independent speed optimization.

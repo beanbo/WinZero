@@ -48,7 +48,7 @@ if ($Clean) { $compile += '--clean-first' }
 & $msvc cmake --build $build @compile
 if ($LASTEXITCODE -ne 0) { throw 'build failed' }
 
-foreach ($name in @('WinZeroHeadless.exe', 'WinZeroLogViewer.exe', 'WinZeroMinimal.exe', 'WinZeroShowcase.exe', 'WinZeroShowcase-Setup.exe')) {
+foreach ($name in @('WinZeroHeadless.exe', 'WinZeroLogViewer.exe', 'WinZeroStudio.exe', 'WinZeroMinimal.exe', 'WinZeroShowcase.exe', 'WinZeroShowcase-Setup.exe')) {
     $exe = Join-Path $PSScriptRoot "$build\$name"
     if (Test-Path $exe) {
         $len = (Get-Item $exe).Length

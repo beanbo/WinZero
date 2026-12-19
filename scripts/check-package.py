@@ -47,20 +47,27 @@ def check_version(path,version,original):
 
 
 def release_track(tag):
-    return re.fullmatch(r"v1[.]([01][.]0|2[.][01])(-rc[.][1-9][0-9]*)?", tag) is not None
+    return re.fullmatch(r"v1[.]([01][.]0|2[.][01]|3[.]0)(-rc[.][1-9][0-9]*)?", tag) is not None
 
 
 def check_api(sdk, version, modules):
     """Compare the SDK contents to the reviewed interface independently of the submitted manifest."""
     reference = Path(__file__).resolve().parents[1] / "tests" / "api-1.0.json"
     frozen = json.loads(reference.read_bytes())
-    extension = version.split("-", 1)[0] in ("1.1.0", "1.2.0", "1.2.1")
+    base = version.split("-", 1)[0]
+    extension = base in ("1.1.0", "1.2.0", "1.2.1", "1.3.0")
     if extension:
         delta = json.loads(reference.with_name("api-1.1.json").read_bytes())
         if (delta["release"] != "1.1.0" or delta["base"] != frozen["release"] or
                 set(delta["added"]) & set(frozen["headers"])):
             raise ValueError("invalid additive API inventory")
         frozen["headers"].update(delta["added"])
+    if base == "1.3.0":
+        delta13 = json.loads(reference.with_name("api-1.3.json").read_bytes())
+        if (delta13["release"] != "1.3.0" or delta13["base"] != "1.1.0" or
+                set(delta13["added"]) & set(frozen["headers"])):
+            raise ValueError("invalid 1.3 additive API inventory")
+        frozen["headers"].update(delta13["added"])
     if modules != frozen["modules"]:
         raise ValueError("component set differs from approved API")
     names = [name for name in sdk.namelist() if name.startswith("include/") and not name.endswith("/")]
@@ -112,9 +119,12 @@ def validate(folder,tag,sha,manifest_hash,release):
     expected={f"WinZeroMinimal-{stem}.exe",f"WinZeroShowcase-{stem}.exe",
               f"WinZeroHeadless-{stem}.exe",f"WinZeroShowcase-{stem}-Setup.exe",archive}
     base = version.split("-", 1)[0]
-    has_viewer = base in ("1.1.0", "1.2.0", "1.2.1")
+    has_viewer = base in ("1.1.0", "1.2.0", "1.2.1", "1.3.0")
+    has_studio = base == "1.3.0"
     if has_viewer:
         expected.add(f"WinZeroLogViewer-{stem}.exe")
+    if has_studio:
+        expected.add(f"WinZeroStudio-{stem}.exe")
     require(m["schema"]==1 and set(m["files"])==expected and m["trust"]=="manual-only","unexpected package")
     require({p.name for p in folder.iterdir()}==expected|{"SHA256SUMS","manifest.json"},"unexpected contents")
     sums=set()
@@ -148,7 +158,7 @@ def validate(folder,tag,sha,manifest_hash,release):
                     for f in files),"unsafe SDK member")
         require(all((info.external_attr>>16)&0o170000 != 0o120000 for info in sdk.infolist()),
                 "SDK links are not allowed")
-        if base in ("1.2.0", "1.2.1"):
+        if base in ("1.2.0", "1.2.1", "1.3.0"):
             notice="share/WinZero/licenses/boost/LICENSE_1_0.txt"
             boost=[item for item in m.get("third_party",[]) if item.get("name")=="Boost.Unordered"]
             require((notice in files)==bool(boost) and len(boost)<=1, "inconsistent Boost declaration")
@@ -169,6 +179,9 @@ def validate(folder,tag,sha,manifest_hash,release):
         if has_viewer:
             for name in ("CMakeLists.txt","main.cpp","probe.h","lane.h","document.h"):
                 require("share/WinZero/examples/log_viewer/"+name in files, "incomplete Log Viewer project")
+        if has_studio:
+            for name in ("CMakeLists.txt","main.cpp"):
+                require("share/WinZero/examples/motion_studio/"+name in files, "incomplete Studio project")
         if release or release_track(tag) or has_viewer or "headers" in m:
             require(m.get("build")=={"configuration":"Release","platform":"windows","runtime":"static"},
                     "wrong build profile")

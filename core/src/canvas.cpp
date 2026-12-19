@@ -1,4 +1,5 @@
 #include "winzero/canvas.h"
+#include "telemetry_hook.h"
 
 #include <algorithm>
 #include <cmath>
@@ -521,11 +522,13 @@ IDWriteTextLayout* Canvas::Layout(const std::wstring& text,float w,float h,Style
             if (it->width==w && it->height==h && it->style==style && it->text==text) {
                 layouts_.splice(layouts_.begin(),layouts_,it);
                 it->layout->AddRef();
+                if (detail::g_inspector_active.load(std::memory_order_relaxed)) detail::RecordLayoutLookup(true);
                 return it->layout;
             }
         }
     }
     ++misses_;
+    if (detail::g_inspector_active.load(std::memory_order_relaxed)) detail::RecordLayoutLookup(false);
     auto* fmt = GetFormat(style.size,style.weight==DWRITE_FONT_WEIGHT_BOLD,style.align,style.wrap,style.mono);
     IDWriteTextLayout* layout = nullptr;
     if (!fmt || FAILED(fac_->CreateTextLayout(text.c_str(),(UINT32)text.size(),fmt,w,h,&layout))) return nullptr;

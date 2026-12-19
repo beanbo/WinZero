@@ -1,10 +1,16 @@
 #include "winzero/region.h"
+#include "telemetry_hook.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
 
 namespace wz {
 bool RegionWindow::Reuse() const {
+    if (detail::g_inspector_active.load(std::memory_order_relaxed)) {
+        if (auto* hook = detail::FindInspectorHook(Handle())) {
+            if (hook->ForceFullFrame(Handle())) return false;
+        }
+    }
     return Handle() && IsAfterFirstFrame() && !force_ && !painting_ && full_ && !IsQuitRequested() &&
         MonotonicSec()>toast_until_ && RegionKey()==key_;
 }
@@ -72,6 +78,13 @@ bool RegionWindow::OnCustomMessage(UINT msg,WPARAM wp,LPARAM lp,LRESULT& out) {
         !ui.Focused().empty() || (!delta && EqualRect(&update,&bounds))) return false;
 
     painting_=true;
+    detail::InspectorHook* foundHook = detail::g_inspector_active.load(std::memory_order_relaxed)
+                                           ? detail::FindInspectorHook(Handle())
+                                           : nullptr;
+    detail::InspectorHook* hook = (foundHook && foundHook->IsSamplingActive()) ? foundHook : nullptr;
+    if (hook) hook->OnPaintBegin(Handle(), true);
+    const double paintStart = hook ? MonotonicSec() : 0.0;
+    std::vector<RECT> dirtyList;
     PAINTSTRUCT ps{};
     HDC dc=BeginPaint(Handle(),&ps);
     if (!dc) {
@@ -85,6 +98,7 @@ bool RegionWindow::OnCustomMessage(UINT msg,WPARAM wp,LPARAM lp,LRESULT& out) {
         RECT expanded=ExpandDamage(r);
         UnionRect(&r,&r,&expanded);
         if (!IntersectRect(&r,&r,&bounds)) return;
+        if (hook) dirtyList.push_back(r);
         // Epsilon prevents roundoff in floor/ceil when converting an integer edge to DIPs.
         c.PushClip((r.left+.01f)/scale,(r.top+.01f)/scale,(r.right-.01f)/scale,(r.bottom-.01f)/scale);
         c.Clear(ui.GetTheme().bg);
@@ -102,10 +116,20 @@ bool RegionWindow::OnCustomMessage(UINT msg,WPARAM wp,LPARAM lp,LRESULT& out) {
     // Rebuild visible handles even if only half of a row was damaged.
     ui.BeginFrame(c.WidthDip(),c.HeightDip());
     VisibleHits(ui);
+    if (hook) {
+        const double paintMs = (MonotonicSec() - paintStart) * 1000.0;
+        std::vector<RECT> noHits;
+        std::vector<const char*> noRoles;
+        hook->OnAfterPaint(Handle(), c, ui, dirtyList, noHits, noRoles, paintMs);
+    }
     c.End();
     const auto& r=ps.rcPaint;
+    const double presentStart = hook ? MonotonicSec() : 0.0;
     bool ok=IsRectEmpty(&r) ||
         BitBlt(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,c.MemoryDc(),r.left,r.top,SRCCOPY)!=FALSE;
+    if (hook) {
+        hook->OnAfterPresent(Handle(), (MonotonicSec() - presentStart) * 1000.0, bounds.right, bounds.bottom);
+    }
     EndPaint(Handle(),&ps);
     painting_=false;
     if (ok) ++partial_;

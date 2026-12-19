@@ -1,0 +1,9 @@
+{
+  "base": "1.1.0",
+  "release": "1.3.0",
+  "added": {
+    "animation.h": "783a7785aeff80d78b70b9103cde32dc63236f26e9573e1d8a47cee6f6f8fda1",
+    "interactive_list.h": "81d5700c735f05fb069d7bc1330f2cc3ac14927b26640d8ad761eb40f00ce0dd",
+    "inspector.h": "39e65bbf361fa66ddc21b4a12c5222510799af5b25b8845bd051d3749c621892"
+  }
+}

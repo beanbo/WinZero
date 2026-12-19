@@ -47,5 +47,5 @@ install(FILES bench/baseline-v1.0.json bench/README.md bench/bench.py bench/logr
 install(FILES tests/compat.cmake tests/plugin.cpp tests/desktop.cpp tests/ime_scenario.cpp
     tests/screen_reader.py tests/keyboard.cpp tests/controls_uia.cpp tests/tray_recovery.cpp
     DESTINATION share/WinZero/tests)
-install(DIRECTORY examples/showcase examples/dialogs examples/log_viewer DESTINATION share/WinZero/examples)
+install(DIRECTORY examples/showcase examples/dialogs examples/log_viewer examples/motion_studio DESTINATION share/WinZero/examples)
 install(FILES third_party/qrcodegen/qrcodegen.hpp DESTINATION share/WinZero/licenses/qrcodegen)

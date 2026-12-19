@@ -1,4 +1,5 @@
 #include "winzero/window.h"
+#include "telemetry_hook.h"
 
 #include <dwmapi.h>
 #include <imm.h>
@@ -53,7 +54,69 @@ int64_t Tick() {
 
 constexpr DWORD kOpenRequest = 0x575A0101;
 
+struct InspectorSlot {
+    HWND hwnd = nullptr;
+    detail::InspectorHook* hook = nullptr;
+};
+constexpr size_t kMaxInspectorHooks = 8;
+std::mutex g_inspector_mutex;
+InspectorSlot g_inspector_slots[kMaxInspectorHooks]{};
+
 }  // namespace
+
+namespace detail {
+
+std::atomic<uint32_t> g_inspector_active{0};
+
+void RegisterInspectorHook(HWND hwnd, InspectorHook* hook) {
+    if (!hwnd || !hook) return;
+    std::lock_guard lock(g_inspector_mutex);
+    for (auto& slot : g_inspector_slots) {
+        if (slot.hwnd == hwnd) {
+            slot.hook = hook;
+            return;
+        }
+    }
+    for (auto& slot : g_inspector_slots) {
+        if (!slot.hwnd) {
+            slot.hwnd = hwnd;
+            slot.hook = hook;
+            g_inspector_active.fetch_add(1, std::memory_order_release);
+            return;
+        }
+    }
+}
+
+void UnregisterInspectorHook(HWND hwnd, InspectorHook* hook) {
+    std::lock_guard lock(g_inspector_mutex);
+    for (auto& slot : g_inspector_slots) {
+        if (slot.hwnd == hwnd && (!hook || slot.hook == hook)) {
+            slot.hwnd = nullptr;
+            slot.hook = nullptr;
+            g_inspector_active.fetch_sub(1, std::memory_order_release);
+            return;
+        }
+    }
+}
+
+InspectorHook* FindInspectorHook(HWND hwnd) {
+    if (!hwnd || g_inspector_active.load(std::memory_order_relaxed) == 0) return nullptr;
+    std::lock_guard lock(g_inspector_mutex);
+    for (const auto& slot : g_inspector_slots) {
+        if (slot.hwnd == hwnd) return slot.hook;
+    }
+    return nullptr;
+}
+
+void RecordLayoutLookup(bool hit) {
+    if (g_inspector_active.load(std::memory_order_relaxed) == 0) return;
+    std::lock_guard lock(g_inspector_mutex);
+    for (const auto& slot : g_inspector_slots) {
+        if (slot.hook && slot.hook->IsSamplingActive()) slot.hook->OnLayoutLookup(hit);
+    }
+}
+
+}  // namespace detail
 
 AppWindow::AppWindow() = default;
 
@@ -542,6 +605,10 @@ void AppWindow::SetContentHeight(float h) {
 
 void AppWindow::PaintNow() {
     if (!hwnd_) return;
+    detail::InspectorHook* foundHook = detail::g_inspector_active.load(std::memory_order_relaxed)
+                                           ? detail::FindInspectorHook(hwnd_)
+                                           : nullptr;
+    detail::InspectorHook* hook = (foundHook && foundHook->IsSamplingActive()) ? foundHook : nullptr;
     PAINTSTRUCT ps{};
     HDC hdc = BeginPaint(hwnd_, &ps);
     RECT rc{};
@@ -554,6 +621,8 @@ void AppWindow::PaintNow() {
                 return;
             }
         }
+        if (hook) hook->OnPaintBegin(hwnd_, false);
+        const double paintStart = hook ? MonotonicSec() : 0.0;
         canvas_.Begin();
         ui_.BeginFrame(canvas_.WidthDip(), canvas_.HeightDip());
         canvas_.Clear(ui_.GetTheme().bg);
@@ -570,13 +639,43 @@ void AppWindow::PaintNow() {
         ui_.DrawFocus(canvas_);
         ui_.DrawTooltip(canvas_);
 
+        if (hook) {
+            const double paintMs = (MonotonicSec() - paintStart) * 1000.0;
+            std::vector<RECT> dirtyPx;
+            dirtyPx.push_back(rc);
+            std::vector<RECT> hitRects;
+            std::vector<const char*> hitRoles;
+            hitRects.reserve(ui_.hits_.size());
+            hitRoles.reserve(ui_.hits_.size());
+            for (const auto& h : ui_.hits_) {
+                RECT hr{
+                    static_cast<LONG>(std::lround(h.l * dpi_scale_)),
+                    static_cast<LONG>(std::lround(h.t * dpi_scale_)),
+                    static_cast<LONG>(std::lround(h.r * dpi_scale_)),
+                    static_cast<LONG>(std::lround(h.b * dpi_scale_)),
+                };
+                hitRects.push_back(hr);
+                const char* role = (h.role == BS_CHECKBOX) ? "check"
+                                   : (h.role == BS_RADIOBUTTON) ? "radio"
+                                                                : "btn";
+                hitRoles.push_back(role);
+            }
+            hook->OnAfterPaint(hwnd_, canvas_, ui_, dirtyPx, hitRects, hitRoles, paintMs);
+        }
+
         canvas_.End();
+        const double presentStart = hook ? MonotonicSec() : 0.0;
         presented_ = canvas_.Present(hdc, rc.right, rc.bottom);
+        if (hook) hook->OnAfterPresent(hwnd_, (MonotonicSec() - presentStart) * 1000.0, rc.right, rc.bottom);
         if (!presented_) failed_ = true;
         else if (!first_submit_ms_) first_submit_ms_=(MonotonicSec()-boot_start_sec_)*1000;
     }
     EndPaint(hwnd_, &ps);
-    if (after_first_frame_done_ && opts_.accessible_controls && !quitting_ && !failed_) SyncControls();
+    if (after_first_frame_done_ && opts_.accessible_controls && !quitting_ && !failed_) {
+        SyncControls();
+    } else if (hook) {
+        hook->OnAfterSyncControls(hwnd_, 0.0, peers_.size());
+    }
 }
 
 LRESULT CALLBACK AppWindow::WndProcStatic(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -597,10 +696,24 @@ LRESULT CALLBACK AppWindow::WndProcStatic(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 }
 
 LRESULT AppWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
+    if (detail::g_inspector_active.load(std::memory_order_relaxed)) {
+        if (auto* hook = detail::FindInspectorHook(hwnd_)) {
+            LRESULT hookOut = 0;
+            if (msg == WM_DESTROY) {
+                hook->OnDestroy(hwnd_);
+            } else if (hook->HandleMessage(hwnd_, msg, wp, lp, hookOut)) {
+                return hookOut;
+            }
+        }
+    }
     LRESULT customRes = 0;
     if (msg != WM_DESTROY && OnCustomMessage(msg, wp, lp, customRes)) {
         if (msg==WM_PAINT && hwnd_ && after_first_frame_done_ && opts_.accessible_controls && !quitting_)
             SyncControls();
+        else if (msg==WM_PAINT && detail::g_inspector_active.load(std::memory_order_relaxed)) {
+            if (auto* hook = detail::FindInspectorHook(hwnd_); hook && hook->IsSamplingActive())
+                hook->OnAfterSyncControls(hwnd_, 0.0, peers_.size());
+        }
         return customRes;
     }
 

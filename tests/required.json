@@ -14,7 +14,10 @@
     "data.failures",
     "canvas.scroll",
     "images.exif",
-    "simulation.allocations"
+    "simulation.allocations",
+    "animation.core",
+    "list.virtual",
+    "inspector.metrics"
   ],
   "integration": [
     "update.interruption",
@@ -42,7 +45,11 @@
     "desktop.presentation",
     "desktop.keyboard",
     "desktop.dialogs",
-    "desktop.profile"
+    "desktop.profile",
+    "animation.window",
+    "list.interactive",
+    "inspector.overlay",
+    "desktop.hpcontrol-stand"
   ],
   "stress": [
     "bench.repeat",

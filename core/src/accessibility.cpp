@@ -1,4 +1,5 @@
 #include "winzero/window.h"
+#include "telemetry_hook.h"
 
 #include <algorithm>
 #include <cmath>
@@ -50,6 +51,11 @@ LRESULT CALLBACK AppWindow::ControlProc(HWND h,UINT message,WPARAM wp,LPARAM lp)
 }
 
 void AppWindow::SyncControls() {
+    detail::InspectorHook* foundHook = detail::g_inspector_active.load(std::memory_order_relaxed)
+                                           ? detail::FindInspectorHook(hwnd_)
+                                           : nullptr;
+    detail::InspectorHook* hook = (foundHook && foundHook->IsSamplingActive()) ? foundHook : nullptr;
+    const double syncStart = hook ? MonotonicSec() : 0.0;
     // IDs identify widgets. Do not retarget a cached accessibility element
     // when a tab switch or a modal overlay replaces the contents of a slot.
     auto discard=[](Peer& peer) {
@@ -138,6 +144,9 @@ void AppWindow::SyncControls() {
             if (peer.hwnd && !SetWindowPos(peer.hwnd,HWND_BOTTOM,r.left,r.top,
                 r.right-r.left,r.bottom-r.top,flags)) r={};
         }
+    }
+    if (hook) {
+        hook->OnAfterSyncControls(hwnd_, (MonotonicSec() - syncStart) * 1000.0, peers_.size());
     }
 }
 
