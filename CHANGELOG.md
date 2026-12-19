@@ -1,5 +1,11 @@
 # Change log
 
+## 1.2.1 — Consistent desktop frames
+
+- Fix a visible mix of old and new buttons during page changes and scrolling. A single bitmap transfer now covers the entire canvas, including the areas occupied by accessible controls.
+- Move the native accessibility controls together. Rows that remain visible keep their control identity when another row enters or leaves the viewport.
+- Keep keyboard navigation, native text fields and the C++20 public API. Rebuild applications that link WinZero statically to pick up the fix.
+
 ## 1.2.0 — C++23 implementation and responsive document processing
 
 - Keep the 21 C++20 public headers and ship ordinary COFF libraries separately from the Clang LTO application build.

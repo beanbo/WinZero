@@ -2,6 +2,8 @@
 
 The 1.1 source API was approved against v1.1.0-rc.3 on 2026-12-15. It adds five separately inventoried headers to the 1.0 contract. The 1.0, 1.1 and 1.2 release tracks admit x64 final builds and numbered RCs. The log viewer is an additional standalone example in 1.1. Validate the final tagged files under their own version, checksums and workflow run. The CI definition and the release-draft workflow have separate permissions. Workflow files alone do not configure a protected environment.
 
+The 1.2.1 patch uses the 1.2 profile, the same approved header inventory and a separate version check for the patch number. Run the desktop.presentation test in both configurations. It compares the first window surface after a page change against the backing bitmap before queued child paints can hide stale pixels.
+
 ## Release profile for 1.2
 
 Prepare LLVM 23.1.7 and Boost 1.88.0 with the explicit dependency script and verify their pinned archive digests. Build Release executables using clang-cl plus LLD with LLVM LTO. Separately run `./build.ps1 -Sdk` to produce the regular COFF SDK from the same commit, in `build/ClangSdk/Release`. Check the installed headers and static runtime with an external C++20 consumer. Verify the Boost license, test an offline client without Boost or LLVM and test the optional source fallback separately. Keep the 1.0 and 1.1 frozen inventories unchanged.

@@ -224,12 +224,14 @@ if(WINZERO_BUILD_EXAMPLES)
     winzero_add_app(WinZeroLogViewer NAME "Log viewer" VERSION "${WINZERO_SEMVER}"
         HOT_SOURCES examples/log_viewer/main.cpp MODULES images)
     winzero_add_app(WinZeroDialogs VERSION "${WINZERO_SEMVER}" HOT_SOURCES examples/dialogs/main.cpp)
+    # Keep the small demo's event handlers within the Minimal size budget.
+    # The canvas rasterizer retains its independent speed optimization.
     winzero_add_app(WinZeroMinimal
         NAME "WinZeroMinimal"
         VERSION "${WINZERO_SEMVER}"
         DESCRIPTION "Minimal WinZero starter template (core only)"
         PUBLISHER "beanbo"
-        HOT_SOURCES templates/starter/src/main.cpp
+        COLD_SOURCES templates/starter/src/main.cpp
     )
 
     winzero_add_app(WinZeroShowcase

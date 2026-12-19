@@ -36,16 +36,17 @@ def inventory(version):
 
 class Contract(unittest.TestCase):
     def test_allowed(self):
-        for v in ('1.0.0','1.0.0-rc.3','1.1.0-rc.1','1.1.0','1.2.0-rc.1','1.2.0'):
+        for v in ('1.0.0','1.0.0-rc.3','1.1.0-rc.1','1.1.0','1.2.0-rc.1','1.2.0','1.2.1-rc.1','1.2.1'):
             self.assertTrue(package.release_track('v'+v))
             package.check_api(inventory(v), v, modules)
 
     def test_unsupported(self):
-        for v in ('v1.2.0-dev.1','v1.2.0-rc.01','v1.2.0-rc.0','v1.2.0+build','v1.2.1','v1.1.0-dev.1','v1.1.0-rc.0','v1.1.0-rc.01','v1.0.1','v1.1.1','1.1.0','v2.0.0','v1.1.0+build'):
+        for v in ('v1.2.1-dev.1','v1.2.1-rc.01','v1.2.1+build','v1.2.2',
+                  'v1.2.0-dev.1','v1.2.0-rc.01','v1.2.0-rc.0','v1.2.0+build','v1.1.0-dev.1','v1.1.0-rc.0','v1.1.0-rc.01','v1.0.1','v1.1.1','1.1.0','v2.0.0','v1.1.0+build'):
             self.assertFalse(package.release_track(v))
 
     def test_12_inventory(self):
-        for version in ('1.2.0-dev.1', '1.2.0-rc.1', '1.2.0'):
+        for version in ('1.2.0-dev.1', '1.2.0-rc.1', '1.2.0', '1.2.1-rc.1', '1.2.1'):
             original = inventory(version)
             self.assertEqual(len(original), 21)
             package.check_api(original, version, modules)
@@ -58,6 +59,10 @@ class Contract(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     package.check_api(inventory(older), version, modules)
             key = 'include/winzero/version.h'
+            stale = original.copy()
+            stale[key] = original[key].replace(b'PATCH 1', b'PATCH 0') if version.startswith('1.2.1') else original[key].replace(b'PATCH 0',b'PATCH 1')
+            with self.assertRaises(ValueError):
+                package.check_api(Headers(stale), version, modules)
             original[key] = original[key].replace(b'MINOR 2', b'MINOR 1')
             with self.assertRaises(ValueError):
                 package.check_api(original, version, modules)

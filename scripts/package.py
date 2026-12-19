@@ -98,7 +98,7 @@ def package(build, sdk, out, arch, sha):
             z.write(path,name)
     metadata["files"][archive.name]=digest(archive)
     executables = ["WinZeroMinimal","WinZeroShowcase","WinZeroShowcase-Setup","WinZeroHeadless"]
-    if version.split("-", 1)[0] in ("1.1.0", "1.2.0"):
+    if version.split("-", 1)[0] in ("1.1.0", "1.2.0", "1.2.1"):
         executables.append("WinZeroLogViewer")
     for name in executables:
         source=build/(name+".exe")

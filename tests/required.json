@@ -39,6 +39,7 @@
     "showcase.action",
     "desktop.accessible",
     "desktop.canvas-accessible",
+    "desktop.presentation",
     "desktop.keyboard",
     "desktop.dialogs",
     "desktop.profile"

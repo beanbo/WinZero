@@ -43,10 +43,11 @@ class Access final : public wz::AppWindow {
         auto find=[&](const wchar_t* name){ return Find(*api.Get(),*root.Get(),name); };
         VERIFY(Await([&]{button=find(L"Запуск 漢字"); return button!=nullptr;}));
         CONTROLTYPEID type{};
-        BOOL enabled=FALSE,focusable=FALSE;
+        BOOL enabled=FALSE,focusable=FALSE,offscreen=TRUE;
         RECT rect{};
         VERIFY(SUCCEEDED(button->get_CurrentControlType(&type)) && type==UIA_ButtonControlTypeId);
         VERIFY(SUCCEEDED(button->get_CurrentIsKeyboardFocusable(&focusable)) && focusable);
+        VERIFY(SUCCEEDED(button->get_CurrentIsOffscreen(&offscreen)) && !offscreen);
         VERIFY(SUCCEEDED(button->get_CurrentBoundingRectangle(&rect)) && rect.right>rect.left && rect.bottom>rect.top);
         auto disabled=find(L"Unavailable");
         VERIFY(disabled && SUCCEEDED(disabled->get_CurrentIsEnabled(&enabled)) && !enabled);

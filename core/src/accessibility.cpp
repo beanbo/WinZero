@@ -6,7 +6,8 @@
 namespace wz {
 
 // Use the standard BUTTON provider for name, role, keyboard focus, checked
-// state and Invoke/Toggle. The pixels still come from the same clipped DIB.
+// state and Invoke/Toggle. An empty window region keeps these native peers
+// out of WS_CLIPCHILDREN so one parent blit owns all the canvas pixels.
 // Native EDITs and application-created windows keep their own providers.
 LRESULT CALLBACK AppWindow::ControlProc(HWND h,UINT message,WPARAM wp,LPARAM lp) {
     auto parent=GetParent(h);
@@ -28,16 +29,15 @@ LRESULT CALLBACK AppWindow::ControlProc(HWND h,UINT message,WPARAM wp,LPARAM lp)
                 return HTTRANSPARENT;
             case WM_ERASEBKGND:
                 return 1;
-            case WM_PRINTCLIENT:
-            case WM_PAINT: {
-                PAINTSTRUCT ps{};
-                HDC dc=message==WM_PAINT ? BeginPaint(h,&ps) : reinterpret_cast<HDC>(wp);
+            case WM_PAINT:
+                return DefWindowProcW(h,message,wp,lp);
+            case WM_PRINTCLIENT: {
+                HDC dc=reinterpret_cast<HDC>(wp);
                 RECT r{};
                 GetWindowRect(h,&r);
                 MapWindowPoints(nullptr,parent,reinterpret_cast<POINT*>(&r),2);
                 if (dc && app->canvas_.MemoryDc())
                     BitBlt(dc,0,0,r.right-r.left,r.bottom-r.top,app->canvas_.MemoryDc(),r.left,r.top,SRCCOPY);
-                if (message==WM_PAINT) EndPaint(h,&ps);
                 return 0;
             }
             case WM_KEYDOWN:
@@ -58,13 +58,33 @@ void AppWindow::SyncControls() {
         if (h) DestroyWindow(h);
     };
     const auto& hits=ui_.hits_;
-    for (size_t i=hits.size();i<peers_.size();++i) discard(peers_[i]);
+    // A row entering or leaving the viewport shifts all subsequent indices.
+    // Move surviving HWNDs to their new slots and preserve their UIA identity.
+    bool reorder=false;
+    if (hits.size()>peers_.size()) peers_.resize(hits.size());
+    for (size_t i=0;i<peers_.size();++i) {
+        auto& peer=peers_[i];
+        auto match=[&](size_t k) {
+            return k<hits.size() && peer.role==hits[k].role && peer.id==hits[k].id;
+        };
+        while (peer.hwnd && !match(i)) {
+            size_t j=0;
+            while (j<hits.size() && !match(j)) ++j;
+            // Duplicate IDs are invalid. Never swap two identical entries forever.
+            if (j==hits.size() || (peers_[j].hwnd && peers_[j].id==peer.id && peers_[j].role==peer.role))
+                discard(peer);
+            else std::swap(peer,peers_[j]);
+            reorder=true;
+        }
+    }
     peers_.resize(hits.size());
     auto px=[this](float v) { return static_cast<LONG>(std::lround(v*dpi_scale_)); };
+    HDWP batch=nullptr;
+    bool failed=false;
+    constexpr UINT flags=SWP_NOACTIVATE|SWP_SHOWWINDOW|SWP_NOCOPYBITS|SWP_NOREDRAW;
     for (size_t i=0;i<hits.size();++i) {
         auto& peer=peers_[i];
         const auto& hit=hits[i];
-        if (peer.hwnd && (peer.id!=hit.id || peer.role!=hit.role)) discard(peer);
         const auto& name=hit.label.empty() ? hit.id : hit.label;
         RECT rect{px(hit.l),px(hit.t),px(hit.r),px(hit.b)};
         if (!peer.hwnd) {
@@ -72,9 +92,15 @@ void AppWindow::SyncControls() {
             peer.role=hit.role;
             peer.label=name;
             peer.rect={};
-            HWND h=CreateWindowExW(0,L"BUTTON",Utf8ToWide(name).c_str(),
+            HWND h=CreateWindowExW(WS_EX_NOPARENTNOTIFY,L"BUTTON",Utf8ToWide(name).c_str(),
                         WS_CHILD|WS_TABSTOP|BS_NOTIFY|hit.role,0,0,0,0,hwnd_,nullptr,hInst_,nullptr);
             if (!h) continue;
+            auto empty=CreateRectRgn(0,0,0,0);
+            if (!empty || !SetWindowRgn(h,empty,FALSE)) {
+                if (empty) DeleteObject(empty);
+                DestroyWindow(h);
+                continue;
+            }
             auto prev=SetWindowLongPtrW(h,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(&ControlProc));
             if (!prev) { DestroyWindow(h); continue; }
             SetWindowLongPtrW(h,GWLP_USERDATA,prev);
@@ -89,12 +115,29 @@ void AppWindow::SyncControls() {
             EnableWindow(h,static_cast<BOOL>(!!hit.on_click));
         if (hit.role!=BS_PUSHBUTTON) {
             auto state=hit.checked ? BST_CHECKED : BST_UNCHECKED;
-            if (SendMessageW(h,BM_GETCHECK,0,0)!=state) SendMessageW(h,BM_SETCHECK,state,0);
+            if (SendMessageW(h,BM_GETCHECK,0,0)!=state) {
+                // BUTTON can draw its check mark synchronously in BM_SETCHECK,
+                // bypassing WM_PAINT even with an empty window region.
+                bool visible=(GetWindowLongW(h,GWL_STYLE)&WS_VISIBLE)!=0;
+                if (visible) SendMessageW(h,WM_SETREDRAW,FALSE,0);
+                SendMessageW(h,BM_SETCHECK,state,0);
+                if (visible) SendMessageW(h,WM_SETREDRAW,TRUE,0);
+            }
         }
-        if (!EqualRect(&rect,&peer.rect) && SetWindowPos(h,nullptr,rect.left,rect.top,
-            rect.right-rect.left,rect.bottom-rect.top,SWP_NOZORDER|SWP_NOACTIVATE|SWP_SHOWWINDOW))
-            peer.rect=rect;
-        InvalidateRect(h,nullptr,FALSE);
+        if (!reorder && EqualRect(&rect,&peer.rect)) continue;
+        peer.rect=rect;
+        if (failed) continue;
+        if (!batch) batch=BeginDeferWindowPos(static_cast<int>(hits.size()-i));
+        if (batch) batch=DeferWindowPos(batch,h,HWND_BOTTOM,rect.left,rect.top,
+            rect.right-rect.left,rect.bottom-rect.top,flags|(reorder ? 0 : SWP_NOZORDER));
+        failed=!batch;
+    }
+    if (failed || (batch && !EndDeferWindowPos(batch))) {
+        for (auto& peer:peers_) {
+            auto& r=peer.rect;
+            if (peer.hwnd && !SetWindowPos(peer.hwnd,HWND_BOTTOM,r.left,r.top,
+                r.right-r.left,r.bottom-r.top,flags)) r={};
+        }
     }
 }
 
